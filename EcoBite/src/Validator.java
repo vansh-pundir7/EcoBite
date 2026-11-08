@@ -34,4 +34,32 @@ final class Validator {
         return value != null && value.matches("\\d{10}")
                 ? null : "Phone number must contain exactly 10 digits.";
     }
+
+    /** Checks a person's display name. */
+    static String fullName(String value) {
+        String text = value == null ? "" : value.trim();
+        return text.length() >= 2 && text.length() <= 50
+                ? null : "Full name must be 2 to 50 characters.";
+    }
+
+    /** Checks the sign-in username format. */
+    static String username(String value) {
+        return value != null && value.matches("[A-Za-z0-9_]{4,20}")
+                ? null : "Username must be 4 to 20 letters, digits, or underscores.";
+    }
+
+    /** Checks a basic email address format. */
+    static String email(String value) {
+        return value != null && value.trim().matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")
+                ? null : "Enter a valid email address.";
+    }
+
+    /** Checks the minimum password rule used for new passwords. */
+    static String password(String value) {
+        if (value == null || value.length() < 8
+                || !value.matches(".*[A-Za-z].*") || !value.matches(".*\\d.*")) {
+            return "Password must be at least 8 characters and include a letter and a digit.";
+        }
+        return null;
+    }
 }

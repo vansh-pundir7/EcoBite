@@ -57,11 +57,13 @@ final class PasswordHasher {
             int userId = -1;
             String storedPassword = null;
             try (PreparedStatement find = connection.prepareStatement(
-                    "SELECT id, password FROM users WHERE username='admin'");
-                 ResultSet results = find.executeQuery()) {
+                    "SELECT id, password FROM users WHERE username=?")) {
+                find.setString(1, "admin");
+                try (ResultSet results = find.executeQuery()) {
                 if (results.next()) {
                     userId = results.getInt("id");
                     storedPassword = results.getString("password");
+                }
                 }
             }
             if (userId >= 0) {
@@ -69,10 +71,17 @@ final class PasswordHasher {
                         || "admin123".equals(storedPassword)) {
                     updatePassword(connection, userId, hash("admin123"));
                 }
+                try (PreparedStatement promote = connection.prepareStatement(
+                        "UPDATE users SET role='ADMIN', user_type=NULL WHERE id=?")) {
+                    promote.setInt(1, userId);
+                    promote.executeUpdate();
+                }
             } else {
                 try (PreparedStatement insert = connection.prepareStatement(
-                        "INSERT INTO users (username, password) VALUES ('admin', ?)")) {
-                    insert.setString(1, hash("admin123"));
+                        "INSERT INTO users (username, password, role, full_name) "
+                                + "VALUES (?, ?, 'ADMIN', 'EcoBite Administrator')")) {
+                    insert.setString(1, "admin");
+                    insert.setString(2, hash("admin123"));
                     insert.executeUpdate();
                 }
             }

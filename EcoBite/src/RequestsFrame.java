@@ -9,7 +9,8 @@ import java.sql.ResultSet;
 public class RequestsFrame extends JFrame {
 
     private final DefaultTableModel model = new DefaultTableModel(
-            new String[]{"Req ID", "Food", "Qty (KG)", "Name", "Organization", "Phone"}, 0) {
+            new String[]{"Req ID", "Food", "Qty (KG)", "Name", "Organization", "Phone",
+                    "Status", "Admin note"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -20,6 +21,7 @@ public class RequestsFrame extends JFrame {
 
     /** Creates the requests table and its action buttons. */
     public RequestsFrame() {
+        Access.requireAdmin();
         LegacyUiStyle.prepare();
         setSize(1040, 620);
         setMinimumSize(new Dimension(860, 520));
@@ -32,13 +34,13 @@ public class RequestsFrame extends JFrame {
         empty.setForeground(LegacyUiStyle.MUTED);
         LegacyUiStyle.preserveLabelStyle(empty);
         center.add(empty, "empty");
-        add(center, BorderLayout.CENTER);
+        add(LegacyUiStyle.fadeIn(center), BorderLayout.CENTER);
 
-        JButton approve = new JButton("APPROVE");
+        JButton approve = new RoundedButton("APPROVE");
         LegacyUiStyle.setButtonStyle(approve, "primary");
-        JButton reject = new JButton("REJECT");
+        JButton reject = new RoundedButton("REJECT");
         LegacyUiStyle.setButtonStyle(reject, "danger");
-        JButton refresh = new JButton("REFRESH");
+        JButton refresh = new RoundedButton("REFRESH");
         JPanel bottom = new JPanel();
         bottom.add(approve);
         bottom.add(reject);
@@ -53,9 +55,12 @@ public class RequestsFrame extends JFrame {
 
     /** Loads pending requests and displays a friendly empty message if none exist. */
     private void loadRequests() {
+        Access.requireAdmin();
         model.setRowCount(0);
-        String sql = "SELECT r.id, f.food_name, f.quantity, r.receiver_name, r.organization, r.phone "
+        String sql = "SELECT r.id, f.food_name, f.quantity, "
+                + "COALESCE(u.full_name,r.receiver_name), r.organization, r.phone, r.status, r.admin_note "
                 + "FROM requests r JOIN food f ON r.food_id=f.id "
+                + "LEFT JOIN users u ON u.id=r.user_id "
                 + "WHERE r.status='PENDING' ORDER BY r.id";
         try (Connection connection = DB.get();
              PreparedStatement statement = connection.prepareStatement(sql);
@@ -63,7 +68,7 @@ public class RequestsFrame extends JFrame {
             while (results.next()) {
                 model.addRow(new Object[]{results.getInt(1), results.getString(2),
                         results.getDouble(3), results.getString(4), results.getString(5),
-                        results.getString(6)});
+                        results.getString(6), results.getString(7), results.getString(8)});
             }
             ((CardLayout) center.getLayout()).show(center,
                     model.getRowCount() == 0 ? "empty" : "table");
@@ -77,15 +82,43 @@ public class RequestsFrame extends JFrame {
 
     /** Confirms that the user intends to reject the selected request. */
     private void confirmReject() {
-        int answer = JOptionPane.showConfirmDialog(this, "Reject this food request?",
-                "Confirm Rejection", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        Access.requireAdmin();
+        int row = table.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(this, "Select a request first.",
+                    "No Request Selected", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        JTextArea reason = new JTextArea(4, 28);
+        reason.setLineWrap(true);
+        reason.setWrapStyleWord(true);
+        JPanel form = new JPanel(new BorderLayout(6, 6));
+        form.add(new JLabel("Optional reason for rejection:"), BorderLayout.NORTH);
+        form.add(new JScrollPane(reason), BorderLayout.CENTER);
+        int answer = JOptionPane.showConfirmDialog(this, form, "Confirm Rejection",
+                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
         if (answer == JOptionPane.YES_OPTION) {
-            updateStatus("REJECTED", "AVAILABLE");
+            updateStatus("REJECTED", "AVAILABLE", reason.getText().trim());
         }
     }
 
     /** Updates the request and its food row together, rolling back either on failure. */
     private void updateStatus(String requestStatus, String foodStatus) {
+        Access.requireAdmin();
+        int row = table.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(this, "Select a request first.",
+                    "No Request Selected", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        int requestId = (int) model.getValueAt(table.convertRowIndexToModel(row), 0);
+        String note = requestStatus.equals("REJECTED") ? "" : null;
+        updateStatus(requestStatus, foodStatus, note);
+    }
+
+    /** Updates a request, its food, notifications, and log in one transaction. */
+    private void updateStatus(String requestStatus, String foodStatus, String note) {
+        Access.requireAdmin();
         int row = table.getSelectedRow();
         if (row < 0) {
             JOptionPane.showMessageDialog(this, "Select a request first.",
@@ -97,22 +130,34 @@ public class RequestsFrame extends JFrame {
             connection.setAutoCommit(false);
             try {
                 int foodId;
+                Integer ngoId;
+                Integer donorId;
                 try (PreparedStatement select = connection.prepareStatement(
-                        "SELECT food_id FROM requests WHERE id=? AND status='PENDING'")) {
+                        "SELECT r.food_id, r.user_id, f.donor_id FROM requests r "
+                                + "JOIN food f ON f.id=r.food_id WHERE r.id=? AND r.status='PENDING'")) {
                     select.setInt(1, requestId);
                     try (ResultSet result = select.executeQuery()) {
                         if (!result.next()) {
                             throw new IllegalStateException("This request is no longer pending.");
                         }
                         foodId = result.getInt(1);
+                        int ngo = result.getInt(2);
+                        ngoId = result.wasNull() ? null : ngo;
+                        int donor = result.getInt(3);
+                        donorId = result.wasNull() ? null : donor;
                     }
                 }
                 try (PreparedStatement updateRequest = connection.prepareStatement(
-                        "UPDATE requests SET status=? WHERE id=? AND status='PENDING'");
+                        "UPDATE requests SET status=?, admin_note=? WHERE id=? AND status='PENDING'");
                      PreparedStatement updateFood = connection.prepareStatement(
                              "UPDATE food SET status=? WHERE id=?")) {
                     updateRequest.setString(1, requestStatus);
-                    updateRequest.setInt(2, requestId);
+                    if (note == null || note.isBlank()) {
+                        updateRequest.setNull(2, java.sql.Types.VARCHAR);
+                    } else {
+                        updateRequest.setString(2, note.substring(0, Math.min(255, note.length())));
+                    }
+                    updateRequest.setInt(3, requestId);
                     if (updateRequest.executeUpdate() != 1) {
                         throw new IllegalStateException("This request is no longer pending.");
                     }
@@ -122,12 +167,28 @@ public class RequestsFrame extends JFrame {
                         throw new IllegalStateException("The related food item no longer exists.");
                     }
                 }
+                if (ngoId != null) {
+                    String rejectedMessage = "Your food request was rejected."
+                            + (note == null || note.isBlank() ? ""
+                            : " Reason: " + note.substring(0, Math.min(170, note.length())));
+                    Notifications.send(connection, ngoId, requestStatus.equals("COMPLETED")
+                            ? "Your food request was approved."
+                            : rejectedMessage);
+                }
+                if (requestStatus.equals("COMPLETED") && donorId != null) {
+                    Notifications.send(connection, donorId, "Your food donation was taken by an NGO.");
+                }
+                ActivityLog.record(connection, Session.userId(),
+                        requestStatus.equals("COMPLETED") ? "APPROVE" : "REJECT",
+                        "Changed request " + requestId + " to " + requestStatus + ".");
                 connection.commit();
             } catch (Exception ex) {
                 connection.rollback();
                 throw ex;
             }
             loadRequests();
+            Toast.show(this, requestStatus.equals("COMPLETED")
+                    ? "Request approved." : "Request rejected.");
         } catch (Exception ex) {
             System.err.println("EcoBite request update failed: " + ex.getMessage());
             JOptionPane.showMessageDialog(this, "Unable to update the request. " + ex.getMessage(),

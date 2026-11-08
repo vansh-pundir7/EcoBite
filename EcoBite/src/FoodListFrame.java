@@ -24,9 +24,12 @@ public class FoodListFrame extends JFrame {
     private final List<Timestamp> expiries = new ArrayList<>();
     private final JPanel tableArea = new JPanel(new CardLayout());
     private final Timer countdownTimer;
+    private final Timer pulseTimer;
+    private int pulse;
 
     /** Creates the available-food table and local countdown timer. */
     public FoodListFrame() {
+        Access.requireAdmin();
         LegacyUiStyle.prepare();
         setSize(980, 620);
         setMinimumSize(new Dimension(820, 520));
@@ -39,11 +42,11 @@ public class FoodListFrame extends JFrame {
         empty.setForeground(LegacyUiStyle.MUTED);
         LegacyUiStyle.preserveLabelStyle(empty);
         tableArea.add(empty, "empty");
-        add(tableArea, BorderLayout.CENTER);
+        add(LegacyUiStyle.fadeIn(tableArea), BorderLayout.CENTER);
 
-        JButton request = new JButton("REQUEST SELECTED FOOD");
+        JButton request = new RoundedButton("REQUEST SELECTED FOOD");
         LegacyUiStyle.setButtonStyle(request, "primary");
-        JButton refresh = new JButton("REFRESH");
+        JButton refresh = new RoundedButton("REFRESH");
         JPanel bottom = new JPanel();
         bottom.add(request);
         bottom.add(refresh);
@@ -52,12 +55,18 @@ public class FoodListFrame extends JFrame {
         refresh.addActionListener(event -> loadFood());
 
         countdownTimer = new Timer(1000, event -> updateCountdowns());
+        pulseTimer = new Timer(16, event -> {
+            pulse = (pulse + 1) % 120;
+            table.putClientProperty("ecobite.timePulse", pulse);
+            repaintUrgentCountdowns();
+        });
         countdownTimer.start();
         addWindowListener(new WindowAdapter() {
             /** Stops this window's local timer after it closes. */
             @Override
             public void windowClosed(WindowEvent event) {
                 countdownTimer.stop();
+                pulseTimer.stop();
             }
         });
         loadFood();
@@ -66,6 +75,8 @@ public class FoodListFrame extends JFrame {
 
     /** Reloads the list of human food that is currently available. */
     private void loadFood() {
+        Access.requireAdmin();
+        pulseTimer.stop();
         model.setRowCount(0);
         expiries.clear();
         String sql = "SELECT id, food_name, quantity, expiry_time, status FROM food "
@@ -82,6 +93,7 @@ public class FoodListFrame extends JFrame {
             }
             ((CardLayout) tableArea.getLayout()).show(tableArea,
                     model.getRowCount() == 0 ? "empty" : "table");
+            updateCountdowns();
         } catch (Exception ex) {
             System.err.println("EcoBite food list load failed: " + ex.getMessage());
             showDatabaseError();
@@ -90,9 +102,36 @@ public class FoodListFrame extends JFrame {
 
     /** Refreshes only the countdown text using timestamps already loaded in memory. */
     private void updateCountdowns() {
+        Access.requireAdmin();
         long now = System.currentTimeMillis();
+        boolean urgent = false;
         for (int row = 0; row < expiries.size(); row++) {
             model.setValueAt(formatTimeLeft(expiries.get(row), now), row, 3);
+            urgent |= expiries.get(row).getTime() - now < 60_000
+                    && expiries.get(row).getTime() > now;
+        }
+        if (urgent && !pulseTimer.isRunning()) {
+            pulseTimer.start();
+        } else if (!urgent && pulseTimer.isRunning()) {
+            pulseTimer.stop();
+            repaintTimeColumn();
+        }
+    }
+
+    private void repaintUrgentCountdowns() {
+        long now = System.currentTimeMillis();
+        for (int row = 0; row < expiries.size(); row++) {
+            long remaining = expiries.get(row).getTime() - now;
+            if (remaining > 0 && remaining < 60_000) {
+                table.repaint(table.getCellRect(row, 3, true));
+            }
+        }
+    }
+
+    private void repaintTimeColumn() {
+        if (table.getRowCount() > 0) {
+            table.repaint(table.getCellRect(0, 3, true).union(
+                    table.getCellRect(table.getRowCount() - 1, 3, true)));
         }
     }
 
@@ -108,6 +147,7 @@ public class FoodListFrame extends JFrame {
 
     /** Collects NGO details and saves the request and food status atomically. */
     private void requestFood() {
+        Access.requireAdmin();
         int row = table.getSelectedRow();
         if (row < 0) {
             JOptionPane.showMessageDialog(this, "Select a food item first.",
@@ -146,6 +186,7 @@ public class FoodListFrame extends JFrame {
 
     /** Inserts a request and marks its food requested in one transaction. */
     private void saveRequest(int foodId, String name, String organization, String phone) {
+        Access.requireAdmin();
         try (Connection connection = DB.get()) {
             connection.setAutoCommit(false);
             try (PreparedStatement insert = connection.prepareStatement(
@@ -163,12 +204,14 @@ public class FoodListFrame extends JFrame {
                 insert.setString(3, organization);
                 insert.setString(4, phone);
                 insert.executeUpdate();
+                ActivityLog.record(connection, Session.userId(), "REQUEST",
+                        "Created a food request for item " + foodId + ".");
                 connection.commit();
             } catch (Exception ex) {
                 connection.rollback();
                 throw ex;
             }
-            JOptionPane.showMessageDialog(this, "Request saved with status PENDING.");
+            Toast.show(this, "Request saved with status PENDING.");
             loadFood();
         } catch (Exception ex) {
             System.err.println("EcoBite request could not be saved: " + ex.getMessage());
@@ -179,6 +222,7 @@ public class FoodListFrame extends JFrame {
 
     /** Shows a friendly database connection message. */
     private void showDatabaseError() {
+        Access.requireAdmin();
         JOptionPane.showMessageDialog(this,
                 "Unable to load food. Check that MySQL is running and db.properties is correct.",
                 "Database Connection Problem", JOptionPane.ERROR_MESSAGE);

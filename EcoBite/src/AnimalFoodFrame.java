@@ -20,6 +20,7 @@ public class AnimalFoodFrame extends JFrame {
 
     /** Creates the animal food review screen. */
     public AnimalFoodFrame() {
+        Access.requireAdmin();
         LegacyUiStyle.prepare();
         setSize(980, 620);
         setMinimumSize(new Dimension(820, 520));
@@ -32,14 +33,14 @@ public class AnimalFoodFrame extends JFrame {
         empty.setForeground(LegacyUiStyle.MUTED);
         LegacyUiStyle.preserveLabelStyle(empty);
         center.add(empty, "empty");
-        add(center, BorderLayout.CENTER);
+        add(LegacyUiStyle.fadeIn(center), BorderLayout.CENTER);
 
-        JButton shelter = new JButton("ASSIGN SHELTER");
-        JButton safe = new JButton("SAFE FOR ANIMALS");
+        JButton shelter = new RoundedButton("ASSIGN SHELTER");
+        JButton safe = new RoundedButton("SAFE FOR ANIMALS");
         LegacyUiStyle.setButtonStyle(safe, "primary");
-        JButton discard = new JButton("DISCARD");
+        JButton discard = new RoundedButton("DISCARD");
         LegacyUiStyle.setButtonStyle(discard, "danger");
-        JButton refresh = new JButton("REFRESH");
+        JButton refresh = new RoundedButton("REFRESH");
         JPanel bottom = new JPanel();
         bottom.add(shelter);
         bottom.add(safe);
@@ -56,6 +57,7 @@ public class AnimalFoodFrame extends JFrame {
 
     /** Loads animal food and human food awaiting a safety review. */
     private void loadFood() {
+        Access.requireAdmin();
         model.setRowCount(0);
         String sql = "SELECT id, food_name, quantity, type, status FROM food "
                 + "WHERE (type='ANIMAL' AND status='AVAILABLE') OR status='ANIMAL_REVIEW' "
@@ -80,6 +82,7 @@ public class AnimalFoodFrame extends JFrame {
 
     /** Returns the selected food row or displays a selection message. */
     private int selectedRow() {
+        Access.requireAdmin();
         int viewRow = table.getSelectedRow();
         if (viewRow < 0) {
             JOptionPane.showMessageDialog(this, "Select a food item first.",
@@ -91,12 +94,13 @@ public class AnimalFoodFrame extends JFrame {
 
     /** Changes reviewed human food to animal food only after a user confirms it is safe. */
     private void markSafe() {
+        Access.requireAdmin();
         int row = selectedRow();
         if (row < 0) {
             return;
         }
         if (!"ANIMAL_REVIEW".equals(model.getValueAt(row, 4))) {
-            JOptionPane.showMessageDialog(this, "Only food awaiting review can be marked safe.");
+            Toast.show(this, "Only food awaiting review can be marked safe.");
             return;
         }
         updateFood((int) model.getValueAt(row, 0),
@@ -107,13 +111,14 @@ public class AnimalFoodFrame extends JFrame {
 
     /** Collects a shelter name and assigns available animal food in one transaction. */
     private void assignShelter() {
+        Access.requireAdmin();
         int row = selectedRow();
         if (row < 0) {
             return;
         }
         if (!"AVAILABLE".equals(model.getValueAt(row, 4))
                 || !"ANIMAL".equals(model.getValueAt(row, 3))) {
-            JOptionPane.showMessageDialog(this, "Only available animal food can be assigned.");
+            Toast.show(this, "Only available animal food can be assigned.");
             return;
         }
         String shelter = JOptionPane.showInputDialog(this, "Enter the shelter name:",
@@ -142,13 +147,15 @@ public class AnimalFoodFrame extends JFrame {
                 insert.setInt(1, foodId);
                 insert.setString(2, shelter.trim());
                 insert.executeUpdate();
+                ActivityLog.record(connection, Session.userId(), "ASSIGN_SHELTER",
+                        "Assigned food item " + foodId + " to shelter.");
                 connection.commit();
             } catch (Exception ex) {
                 connection.rollback();
                 throw ex;
             }
             loadFood();
-            JOptionPane.showMessageDialog(this, "Food was assigned to the shelter.");
+            Toast.show(this, "Food was assigned to the shelter.");
         } catch (Exception ex) {
             System.err.println("EcoBite shelter assignment failed: " + ex.getMessage());
             JOptionPane.showMessageDialog(this, "Unable to assign food. " + ex.getMessage(),
@@ -158,6 +165,7 @@ public class AnimalFoodFrame extends JFrame {
 
     /** Confirms and marks the selected food as discarded. */
     private void discard() {
+        Access.requireAdmin();
         int row = selectedRow();
         if (row < 0) {
             return;
@@ -174,14 +182,44 @@ public class AnimalFoodFrame extends JFrame {
 
     /** Runs a single food status update and reports failures clearly. */
     private void updateFood(int foodId, String sql, String success) {
+        Access.requireAdmin();
         try (Connection connection = DB.get();
              PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setInt(1, foodId);
-            if (statement.executeUpdate() != 1) {
-                throw new IllegalStateException("The food status has changed. Refresh and try again.");
+            connection.setAutoCommit(false);
+            try {
+                Integer donorId = null;
+                boolean discarded = sql.contains("DISCARDED");
+                if (discarded) {
+                    try (PreparedStatement owner = connection.prepareStatement(
+                            "SELECT donor_id FROM food WHERE id=?")) {
+                        owner.setInt(1, foodId);
+                        try (ResultSet result = owner.executeQuery()) {
+                            if (result.next()) {
+                                int value = result.getInt(1);
+                                donorId = result.wasNull() ? null : value;
+                            }
+                        }
+                    }
+                }
+                statement.setInt(1, foodId);
+                if (statement.executeUpdate() != 1) {
+                    throw new IllegalStateException("The food status has changed. Refresh and try again.");
+                }
+                if (discarded && donorId != null) {
+                    Notifications.send(connection, donorId, "Your food donation was discarded.");
+                    ActivityLog.record(connection, Session.userId(), "DISCARD",
+                            "Discarded food item " + foodId + ".");
+                } else {
+                    ActivityLog.record(connection, Session.userId(), "STATUS_CHANGE",
+                            (discarded ? "Discarded" : "Reviewed") + " food item " + foodId + ".");
+                }
+                connection.commit();
+            } catch (Exception ex) {
+                connection.rollback();
+                throw ex;
             }
             loadFood();
-            JOptionPane.showMessageDialog(this, success);
+            Toast.show(this, success);
         } catch (Exception ex) {
             System.err.println("EcoBite animal food update failed: " + ex.getMessage());
             JOptionPane.showMessageDialog(this, "Unable to update food. " + ex.getMessage(),

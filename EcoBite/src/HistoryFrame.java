@@ -29,6 +29,7 @@ public class HistoryFrame extends JFrame {
 
     /** Creates searchable history and CSV export controls. */
     public HistoryFrame() {
+        Access.requireAdmin();
         LegacyUiStyle.prepare();
         setSize(1100, 640);
         setMinimumSize(new Dimension(850, 520));
@@ -40,7 +41,7 @@ public class HistoryFrame extends JFrame {
         top.setBorder(BorderFactory.createEmptyBorder(12, 18, 12, 18));
         top.add(new JLabel("Search food"), BorderLayout.WEST);
         top.add(searchField, BorderLayout.CENTER);
-        JButton export = new JButton("EXPORT CSV");
+        JButton export = new RoundedButton("EXPORT CSV");
         LegacyUiStyle.setButtonStyle(export, "primary");
         top.add(export, BorderLayout.EAST);
         JPanel north = new JPanel(new BorderLayout());
@@ -54,9 +55,9 @@ public class HistoryFrame extends JFrame {
         empty.setForeground(LegacyUiStyle.MUTED);
         LegacyUiStyle.preserveLabelStyle(empty);
         center.add(empty, "empty");
-        add(center, BorderLayout.CENTER);
+        add(LegacyUiStyle.fadeIn(center), BorderLayout.CENTER);
 
-        JButton refresh = new JButton("REFRESH");
+        JButton refresh = new RoundedButton("REFRESH");
         JPanel bottom = new JPanel();
         bottom.setBorder(BorderFactory.createEmptyBorder(4, 0, 12, 0));
         bottom.add(refresh);
@@ -85,6 +86,7 @@ public class HistoryFrame extends JFrame {
 
     /** Loads rescue outcomes and their matching completed request details. */
     private void loadHistory() {
+        Access.requireAdmin();
         model.setRowCount(0);
         String sql = "SELECT f.id, f.food_name, f.quantity, f.type, f.status, "
                 + "CASE WHEN r.receiver_name='SHELTER' THEN r.organization "
@@ -114,6 +116,7 @@ public class HistoryFrame extends JFrame {
 
     /** Filters visible rows by the food name without another database query. */
     private void filterRows() {
+        Access.requireAdmin();
         String text = searchField.getText().trim();
         sorter.setRowFilter(text.isEmpty() ? null
                 : RowFilter.regexFilter("(?i)" + Pattern.quote(text), 1));
@@ -121,6 +124,7 @@ public class HistoryFrame extends JFrame {
 
     /** Writes the currently visible history rows as quoted UTF-8 CSV. */
     private void exportCsv() {
+        Access.requireAdmin();
         JFileChooser chooser = new JFileChooser();
         chooser.setSelectedFile(new java.io.File("ecobite-history.csv"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
@@ -145,7 +149,7 @@ public class HistoryFrame extends JFrame {
                 }
                 writer.newLine();
             }
-            JOptionPane.showMessageDialog(this, "History exported successfully.");
+            Toast.show(this, "History exported successfully.");
         } catch (Exception ex) {
             System.err.println("EcoBite CSV export failed: " + ex.getMessage());
             JOptionPane.showMessageDialog(this, "Unable to export CSV: " + ex.getMessage(),
