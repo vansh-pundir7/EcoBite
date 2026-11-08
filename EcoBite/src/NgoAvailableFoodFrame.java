@@ -48,12 +48,19 @@ public class NgoAvailableFoodFrame extends JFrame {
         add(LegacyUiStyle.fadeIn(center), BorderLayout.CENTER);
         RoundedButton request = new RoundedButton("REQUEST SELECTED FOOD");
         LegacyUiStyle.setButtonStyle(request, "primary");
+        RoundedButton marketplace = new RoundedButton("BARGAIN IN MARKETPLACE");
+        marketplace.setToolTipText("Browse priced and free donor listings and make an offer.");
         RoundedButton refresh = new RoundedButton("REFRESH");
         JPanel bottom = new JPanel();
         bottom.add(request);
+        bottom.add(marketplace);
         bottom.add(refresh);
         add(bottom, BorderLayout.SOUTH);
         request.addActionListener(event -> requestSelected());
+        marketplace.addActionListener(event -> {
+            Access.requireNgo();
+            new NgoMarketplaceFrame().setVisible(true);
+        });
         refresh.addActionListener(event -> loadFood());
         search.getDocument().addDocumentListener(new DocumentListener() {
             @Override
@@ -88,18 +95,13 @@ public class NgoAvailableFoodFrame extends JFrame {
         Access.requireNgo();
         model.setRowCount(0);
         expiries.clear();
-        try (Connection connection = DB.get();
-             PreparedStatement statement = connection.prepareStatement(
-                     "SELECT id, food_name, quantity, expiry_time FROM food "
-                             + "WHERE type='HUMAN' AND status='AVAILABLE' ORDER BY expiry_time")) {
-            try (ResultSet result = statement.executeQuery()) {
-                while (result.next()) {
-                    Timestamp expiry = result.getTimestamp("expiry_time");
-                    expiries.add(expiry);
-                    model.addRow(new Object[]{result.getInt("id"), result.getString("food_name"),
-                            result.getDouble("quantity"), FoodListFrame.formatTimeLeft(
-                            expiry, System.currentTimeMillis())});
-                }
+        try {
+            for (FoodService.AvailableListing listing : FoodService.availableHumanFoodForRequest()) {
+                Timestamp expiry = listing.expiry();
+                expiries.add(expiry);
+                model.addRow(new Object[]{listing.id(), listing.name(),
+                        listing.quantity(), FoodListFrame.formatTimeLeft(
+                        expiry, System.currentTimeMillis())});
             }
             filter();
         } catch (Exception ex) {
@@ -118,6 +120,10 @@ public class NgoAvailableFoodFrame extends JFrame {
 
     /** Updates food countdowns without another database query. */
     private void updateCountdowns() {
+        if (!Session.hasUserType("NGO")) {
+            countdown.stop();
+            return;
+        }
         Access.requireNgo();
         long now = System.currentTimeMillis();
         for (int row = 0; row < expiries.size(); row++) {
@@ -188,8 +194,12 @@ public class NgoAvailableFoodFrame extends JFrame {
                             + "VALUES (?, ?, ?, ?, ?, 'PENDING')");
                  PreparedStatement update = connection.prepareStatement(
                          "UPDATE food SET status='REQUESTED' "
-                                 + "WHERE id=? AND type='HUMAN' AND status='AVAILABLE'")) {
+                                 + "WHERE id=? AND type='HUMAN' AND status='AVAILABLE' "
+                                 + "AND NOT EXISTS (SELECT 1 FROM marketplace_deals "
+                                 + "WHERE food_id=? AND status IN "
+                                 + "('WAITING_DONOR','WAITING_NGO','ACCEPTED','PAYMENT_PENDING'))")) {
                 update.setInt(1, foodId);
+                update.setInt(2, foodId);
                 if (update.executeUpdate() != 1) {
                     throw new IllegalStateException("This food is no longer available.");
                 }

@@ -20,14 +20,16 @@ The following seeded accounts are **demo-only**. Change their passwords or deact
 
 New NGO and donor accounts can also be created from the Sign Up link. Sign-up cannot create an administrator account.
 
-The sign-in screen has separate **Admin Login** and **User Login** tabs. Use the `admin` account only on Admin Login; use `ngo1` or `donor1` on User Login. The user tab contains account creation and password-reset guidance. Logging out returns to the last selected tab.
+The sign-in screen has separate **Admin Login**, **NGO Login**, and **Donor Login** options. Use each account only with its matching option. NGO and donor sign-in include account creation and password-reset guidance. Logging out returns to the last selected option.
 
 ## Role guide
 
-- **ADMIN:** Review and approve, reject, or cancel NGO requests; manage food and animal-food review; assign food to shelters; manage accounts; and view reports and the activity log.
-- **NGO:** Find available human food, submit requests, cancel pending requests, view request history and admin notes, and check notifications.
-- **DONOR:** Add surplus food, track the status and recipient of donations, view donation history, and check notifications.
+- **ADMIN:** Review NGO requests; manage food and animal-food review; assign food to shelters; set marketplace commission (default 10%, configurable from 0-50%); monitor marketplace bargains, sales, and commission; manage accounts; and view reports and the activity log. Bargaining remains between NGOs and donors.
+- **NGO:** View available human and animal-food listings. Browse all, human, or animal donor listings; request available human food; bargain on priced or free donor listings; choose simulated-online or offline checkout; track purchases, view bargain messages, and receive notifications. Animal-food assignment remains admin-managed.
+- **DONOR:** View shared human and animal-food listings, donate either food type, optionally list donations with an INR-per-KG asking price, bargain with NGOs, confirm offline payments, and track sales, proceeds, donation history, and notifications.
 - **All roles:** Edit profile details, change a password, read Help & About, and receive automatic sign-out after 15 minutes without activity. Password resets are handled by an administrator.
+
+The admin marketplace earnings report is labeled **Demo payments**. Its validated date range filters deal rows and paid totals by payment-recorded date (creation date for unpaid deals). The dashboard and report summarize paid commission, today/month earnings, pending commission, gross sales, donor proceeds, paid-deal count, average/current commission rates, a rolling 30-day chart, top donors and NGOs, CSV export, and reconciliation.
 
 After five incorrect password attempts for the same username, sign-in is locked for 30 seconds. A reset password is temporary and must be changed at the next sign-in.
 
@@ -36,11 +38,15 @@ After five incorrect password attempts for the same username, sign-in is locked 
 - New donations start as `AVAILABLE`.
 - An NGO request moves human food to `REQUESTED`. Approval completes the request and food; rejection returns the food to `AVAILABLE`.
 - Expired available human food moves to `ANIMAL_REVIEW`. An administrator can mark it safe for animals (`ANIMAL` + `AVAILABLE`) or discard it.
-- Available animal food can be assigned to a shelter. The assignment is recorded and the food becomes `COMPLETED`.
+- Available animal food can be assigned by an administrator to a shelter. The assignment is recorded and the food becomes `COMPLETED`.
+- Paid marketplace bargains reduce the available quantity. The accepted commission rate is recorded for each deal, and donor proceeds are the sale total less commission.
+- Open bargains close with a reasoned thread message and notifications if their human food expires. Offers expire after 48 hours without a response; accepted or payment-pending deals expire after 72 hours. NGOs can cancel their accepted/payment-pending deals, and donors can withdraw any unpaid deal, with a reason recorded in the thread.
+- Food quantity is stored as `DECIMAL(12,2)`. Marketplace deals and participants cannot be deleted while referenced; nonnegative quantity/price and valid commission checks are enforced on database versions that support CHECK constraints.
+- Marketplace payments are coursework-demo records only: “Demo online” is simulated, while offline payments require donor confirmation. Neither option processes real money or stores payment credentials.
 
 ## Tests
 
-Run `test\test.bat` on Windows or `sh test/test.sh` on Linux/macOS. The database smoke test covers validation, account and role rules, lockout, scoped workflows, notifications, reports, legacy food flows, and CSV escaping. The UI smoke test constructs each role's screens and checks for constructor and startup SQL errors; it reports a clear skip when no graphical display is available. Tests remove only the rows they create, so run them against a development database.
+Run `test\test.bat` on Windows or `sh test/test.sh` on Linux/macOS. The database smoke test covers validation, account and role rules, lockout, scoped workflows, notifications, reports, legacy food flows, decimal quantity rounding, bargain reservations, cancellation/withdrawal reasons, deal timeouts and food-expiry closure, commission splits, checkout, earnings date filtering and reconciliation, 30-day reporting, and CSV escaping. The marketplace integrity test checks DECIMAL precision, restrictive foreign keys, and supported CHECK constraints. The UI smoke test constructs each role's screens and checks for constructor and startup SQL errors; it reports a clear skip when no graphical display is available. Tests remove only the rows they create, so run them against a development database.
 
 ## Screenshots
 

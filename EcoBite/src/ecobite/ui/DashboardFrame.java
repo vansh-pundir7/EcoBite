@@ -231,7 +231,6 @@ public class DashboardFrame extends JFrame {
         long completedFoodQuantity = 0;
         long completedHumanQuantity = 0;
         long completedAnimalQuantity = 0;
-        long rejectedFoodQuantity = 0;
         double humanShare = 0d;
         double animalShare = 0d;
 
@@ -273,7 +272,6 @@ public class DashboardFrame extends JFrame {
                         completedAnimalQuantity += quantity;
                     }
                 }
-                case REJECTED -> rejectedFoodQuantity += quantity;
                 default -> {
                 }
             }
@@ -294,10 +292,9 @@ public class DashboardFrame extends JFrame {
         }
 
         int pendingRequestCount = requestStatuses.getOrDefault("PENDING", 0);
-        int approvedRequestCount = requestStatuses.getOrDefault("APPROVED", 0);
         int completedRequestCount = requestStatuses.getOrDefault("COMPLETED", 0);
-        int rejectedRequestCount = requestStatuses.getOrDefault("REJECTED", 0);
-        int totalRequestCount = pendingRequestCount + approvedRequestCount + completedRequestCount + rejectedRequestCount;
+        int totalRequestCount = requestStatuses.values().stream()
+                .mapToInt(Integer::intValue).sum();
 
         if (totalQuantity > 0) {
             humanShare = (humanQuantity * 100.0d) / totalQuantity;
@@ -324,14 +321,9 @@ public class DashboardFrame extends JFrame {
         ));
         rescueImpactPanel.setData(
                 completedFoodQuantity,
-                totalQuantity,
                 completedRequestCount,
                 completedHumanQuantity,
                 completedAnimalQuantity,
-                pendingRequestCount,
-                approvedRequestCount,
-                rejectedRequestCount,
-                totalRequestCount,
                 humanShare,
                 animalShare,
                 safePercentage(completedRequestCount, totalRequestCount),
@@ -627,14 +619,9 @@ public class DashboardFrame extends JFrame {
 
     private static final class RescueImpactPanel extends JPanel {
         private long completedFoodQuantity;
-        private long totalQuantity;
         private int completedRequestCount;
         private long completedHumanQuantity;
         private long completedAnimalQuantity;
-        private int pendingRequestCount;
-        private int approvedRequestCount;
-        private int rejectedRequestCount;
-        private int totalRequestCount;
         private double humanShare;
         private double animalShare;
         private double completionRate;
@@ -650,27 +637,17 @@ public class DashboardFrame extends JFrame {
         }
 
         void setData(long completedFoodQuantity,
-                     long totalQuantity,
                      int completedRequestCount,
                      long completedHumanQuantity,
                      long completedAnimalQuantity,
-                     int pendingRequestCount,
-                     int approvedRequestCount,
-                     int rejectedRequestCount,
-                     int totalRequestCount,
                      double humanShare,
                      double animalShare,
                      double completionRate,
-                     double pendingRate) {
-            this.completedFoodQuantity = completedFoodQuantity;
-            this.totalQuantity = totalQuantity;
-            this.completedRequestCount = completedRequestCount;
-            this.completedHumanQuantity = completedHumanQuantity;
-            this.completedAnimalQuantity = completedAnimalQuantity;
-            this.pendingRequestCount = pendingRequestCount;
-            this.approvedRequestCount = approvedRequestCount;
-            this.rejectedRequestCount = rejectedRequestCount;
-            this.totalRequestCount = totalRequestCount;
+                     double pendingRate                     ) {
+                         this.completedFoodQuantity = completedFoodQuantity;
+                         this.completedRequestCount = completedRequestCount;
+                         this.completedHumanQuantity = completedHumanQuantity;
+                         this.completedAnimalQuantity = completedAnimalQuantity;
             this.humanShare = humanShare;
             this.animalShare = animalShare;
             this.completionRate = completionRate;

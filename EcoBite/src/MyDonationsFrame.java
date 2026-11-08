@@ -13,7 +13,8 @@ import java.util.regex.Pattern;
 public class MyDonationsFrame extends JFrame {
     private final boolean history;
     private final DefaultTableModel model = new DefaultTableModel(
-            new String[]{"Food", "Qty (KG)", "Type", "Status", "Received By", "Updated"}, 0) {
+            new String[]{"Food", "Qty (KG)", "Type", "Price/KG", "Status",
+                    "Received By", "Updated"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -73,7 +74,7 @@ public class MyDonationsFrame extends JFrame {
     private void loadRows() {
         Access.requireDonor();
         model.setRowCount(0);
-        String sql = "SELECT f.food_name, f.quantity, f.type, f.status, "
+        String sql = "SELECT f.food_name, f.quantity, f.type, f.price_per_kg, f.status, "
                 + "CASE WHEN r.receiver_name='SHELTER' THEN r.organization "
                 + "WHEN r.receiver_name IS NOT NULL THEN CONCAT(r.receiver_name, ' - ', r.organization) "
                 + "ELSE '-' END, COALESCE(r.created_at, f.prepared_time) "
@@ -88,9 +89,10 @@ public class MyDonationsFrame extends JFrame {
             statement.setInt(1, Session.userId());
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
+                    java.math.BigDecimal price = result.getBigDecimal(4);
                     model.addRow(new Object[]{result.getString(1), result.getDouble(2),
-                            result.getString(3), result.getString(4), result.getString(5),
-                            result.getTimestamp(6)});
+                            result.getString(3), price == null ? "-" : MarketplaceService.money(price),
+                            result.getString(5), result.getString(6), result.getTimestamp(7)});
                 }
             }
             filter();
@@ -105,6 +107,6 @@ public class MyDonationsFrame extends JFrame {
     private void filter() {
         String value = search.getText().trim();
         sorter.setRowFilter(value.isEmpty() ? null
-                : RowFilter.regexFilter("(?i)" + Pattern.quote(value), 0, 4));
+                : RowFilter.regexFilter("(?i)" + Pattern.quote(value), 0, 5));
     }
 }

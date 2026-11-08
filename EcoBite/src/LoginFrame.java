@@ -1,8 +1,5 @@
 import javax.swing.*;
-import javax.swing.border.LineBorder;
 import java.awt.*;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
@@ -14,7 +11,8 @@ public class LoginFrame extends JFrame {
     private final JCheckBox showPassword = new JCheckBox("Show password");
     private final RoundedButton loginButton = new RoundedButton("SIGN IN");
     private final RoundedButton adminTab = new RoundedButton("♙  Admin Login");
-    private final RoundedButton userTab = new RoundedButton("♧  User Login");
+    private final RoundedButton ngoTab = new RoundedButton("♧  NGO Login");
+    private final RoundedButton donorTab = new RoundedButton("♧  Donor Login");
     private final JLabel title = new JLabel("", SwingConstants.CENTER);
     private final JLabel statusLabel = new JLabel(" ");
     private final ShakePanel cardHolder = new ShakePanel();
@@ -33,12 +31,12 @@ public class LoginFrame extends JFrame {
     /** Opens the requested login tab. */
     public LoginFrame(String initialTab) {
         LegacyUiStyle.prepare();
-        selectedTab = "USER".equalsIgnoreCase(initialTab) ? "USER" : "ADMIN";
+        selectedTab = normalizeTab(initialTab);
         lastUsedTab = selectedTab;
         showPassword.setForeground(LegacyUiStyle.TEXT);
         showPassword.setOpaque(false);
-        setSize(660, 700);
-        setMinimumSize(new Dimension(570, 650));
+        setSize(740, 700);
+        setMinimumSize(new Dimension(660, 650));
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
@@ -55,13 +53,15 @@ public class LoginFrame extends JFrame {
         c.fill = GridBagConstraints.HORIZONTAL;
         c.gridx = 0;
         c.gridy = 0;
-        c.gridwidth = 2;
-        JPanel tabs = new JPanel(new GridLayout(1, 2, 10, 0));
+        c.gridwidth = 3;
+        JPanel tabs = new JPanel(new GridLayout(1, 3, 8, 0));
         tabs.setOpaque(false);
-        adminTab.setPreferredSize(new Dimension(230, 52));
-        userTab.setPreferredSize(new Dimension(230, 52));
+        adminTab.setPreferredSize(new Dimension(180, 52));
+        ngoTab.setPreferredSize(new Dimension(180, 52));
+        donorTab.setPreferredSize(new Dimension(180, 52));
         tabs.add(adminTab);
-        tabs.add(userTab);
+        tabs.add(ngoTab);
+        tabs.add(donorTab);
         card.add(tabs, c);
         c.gridy++;
         card.add(new BrandLogo(), c);
@@ -79,18 +79,28 @@ public class LoginFrame extends JFrame {
         c.gridy++;
         card.add(new JLabel("Username"), c);
         c.gridx = 1;
+        c.gridwidth = 2;
+        c.weightx = 1;
         card.add(userField, c);
         c.gridx = 0;
+        c.gridwidth = 1;
+        c.weightx = 0;
         c.gridy++;
         card.add(new JLabel("Password"), c);
         c.gridx = 1;
+        c.gridwidth = 2;
+        c.weightx = 1;
         card.add(passField, c);
         c.gridy++;
+        c.gridwidth = 1;
+        c.weightx = 0;
         c.gridx = 1;
+        c.gridwidth = 2;
         card.add(showPassword, c);
         c.gridx = 0;
+        c.weightx = 0;
         c.gridy++;
-        c.gridwidth = 2;
+        c.gridwidth = 3;
         statusLabel.setForeground(LegacyUiStyle.MUTED);
         statusLabel.setHorizontalAlignment(SwingConstants.CENTER);
         LegacyUiStyle.preserveLabelStyle(statusLabel);
@@ -119,11 +129,12 @@ public class LoginFrame extends JFrame {
                 passField.setEchoChar(showPassword.isSelected() ? (char) 0 : echo));
         loginButton.addActionListener(event -> beginLogin());
         adminTab.addActionListener(event -> selectTab("ADMIN"));
-        userTab.addActionListener(event -> selectTab("USER"));
+        ngoTab.addActionListener(event -> selectTab("NGO"));
+        donorTab.addActionListener(event -> selectTab("DONOR"));
         passField.addActionListener(event -> beginLogin());
         userField.addActionListener(event -> passField.requestFocusInWindow());
         signupLink.addActionListener(event -> {
-            if ("USER".equals(selectedTab)) {
+            if (!"ADMIN".equals(selectedTab)) {
                 new SignupFrame().setVisible(true);
             }
         });
@@ -149,8 +160,6 @@ public class LoginFrame extends JFrame {
             }
         });
         LegacyUiStyle.styleFrame(this);
-        installFocusGlow(userField);
-        installFocusGlow(passField);
         updateLoginTab();
     }
 
@@ -192,9 +201,7 @@ public class LoginFrame extends JFrame {
                     statusLabel.setText("This account is inactive. Contact an administrator.");
                     restoreLoginButton();
                 } else if (result.state.equals("WRONG_TAB")) {
-                    statusLabel.setText("ADMIN".equalsIgnoreCase(result.role)
-                            ? "This is an admin account. Please use Admin Login."
-                            : "This is a user account. Please use User Login.");
+                    statusLabel.setText(wrongTabMessage(result));
                     restoreLoginButton();
                 } else {
                     statusLabel.setText("The username or password is incorrect.");
@@ -221,7 +228,7 @@ public class LoginFrame extends JFrame {
 
     /** Changes the selected sign-in role. */
     private void selectTab(String tab) {
-        selectedTab = tab;
+        selectedTab = normalizeTab(tab);
         lastUsedTab = tab;
         statusLabel.setText(" ");
         updateLoginTab();
@@ -231,12 +238,42 @@ public class LoginFrame extends JFrame {
     private void updateLoginTab() {
         boolean admin = "ADMIN".equals(selectedTab);
         LegacyUiStyle.setButtonStyle(adminTab, admin ? "primary" : "default");
-        LegacyUiStyle.setButtonStyle(userTab, admin ? "default" : "primary");
-        title.setText(admin ? "Admin Sign In" : "User Sign In");
+        LegacyUiStyle.setButtonStyle(ngoTab, "NGO".equals(selectedTab) ? "primary" : "default");
+        LegacyUiStyle.setButtonStyle(donorTab, "DONOR".equals(selectedTab) ? "primary" : "default");
+        title.setText(switch (selectedTab) {
+            case "NGO" -> "NGO Sign In";
+            case "DONOR" -> "Donor Sign In";
+            default -> "Admin Sign In";
+        });
         signupLink.setVisible(!admin);
         forgotNote.setVisible(!admin);
         revalidate();
         repaint();
+    }
+
+    private String wrongTabMessage(AuthService.Result result) {
+        if ("ADMIN".equalsIgnoreCase(result.role)) {
+            return "This is an admin account. Please use Admin Login.";
+        }
+        if ("NGO".equalsIgnoreCase(result.userType)) {
+            return "This is an NGO account. Please use NGO Login.";
+        }
+        if ("DONOR".equalsIgnoreCase(result.userType)) {
+            return "This is a donor account. Please use Donor Login.";
+        }
+        return "Choose the login option that matches your account.";
+    }
+
+    private static String normalizeTab(String tab) {
+        if (tab == null) {
+            return "ADMIN";
+        }
+        return switch (tab.trim().toUpperCase()) {
+            case "NGO" -> "NGO";
+            case "DONOR" -> "DONOR";
+            case "USER" -> "NGO";
+            default -> "ADMIN";
+        };
     }
 
     /** Returns the tab last selected before logout. */
@@ -279,28 +316,6 @@ public class LoginFrame extends JFrame {
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         button.putClientProperty("ecobite.keepStyle", Boolean.TRUE);
         return button;
-    }
-
-    /** Adds a clear focus border to a login field. */
-    private void installFocusGlow(JTextField field) {
-        Color normal = new Color(72, 103, 85);
-        Color focused = LegacyUiStyle.GREEN_LIGHT;
-        field.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(field.hasFocus() ? focused : normal, field.hasFocus() ? 2 : 1, true),
-                BorderFactory.createEmptyBorder(7, 9, 7, 9)));
-        field.addFocusListener(new FocusAdapter() {
-            @Override
-            public void focusGained(FocusEvent event) {
-                field.setBorder(BorderFactory.createCompoundBorder(
-                        new LineBorder(focused, 2, true), BorderFactory.createEmptyBorder(7, 9, 7, 9)));
-            }
-
-            @Override
-            public void focusLost(FocusEvent event) {
-                field.setBorder(BorderFactory.createCompoundBorder(
-                        new LineBorder(normal, 1, true), BorderFactory.createEmptyBorder(7, 9, 7, 9)));
-            }
-        });
     }
 
     private static final class BrandLogo extends JComponent {

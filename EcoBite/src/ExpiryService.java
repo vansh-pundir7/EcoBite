@@ -1,6 +1,9 @@
 import javax.swing.Timer;
 import java.sql.Connection;
-import java.sql.Statement;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Checks for expired human food on one shared Swing timer. */
 final class ExpiryService {
@@ -21,11 +24,36 @@ final class ExpiryService {
 
     /** Moves expired available human food to review and reports database errors. */
     static void checkExpiredFood() {
-        String sql = "UPDATE food SET status='ANIMAL_REVIEW' "
-                + "WHERE type='HUMAN' AND status='AVAILABLE' AND expiry_time < NOW()";
-        try (Connection connection = DB.get();
-             Statement statement = connection.createStatement()) {
-            statement.executeUpdate(sql);
+        try (Connection connection = DB.get()) {
+            connection.setAutoCommit(false);
+            try {
+                List<Integer> expiredFoodIds = new ArrayList<>();
+                try (PreparedStatement select = connection.prepareStatement(
+                        "SELECT id FROM food WHERE type='HUMAN' AND status='AVAILABLE' "
+                                + "AND expiry_time<NOW() ORDER BY id FOR UPDATE");
+                     ResultSet result = select.executeQuery()) {
+                    while (result.next()) {
+                        expiredFoodIds.add(result.getInt(1));
+                    }
+                }
+                try (PreparedStatement update = connection.prepareStatement(
+                        "UPDATE food SET status='ANIMAL_REVIEW' "
+                                + "WHERE id=? AND type='HUMAN' AND status='AVAILABLE'")) {
+                    for (int foodId : expiredFoodIds) {
+                        MarketplaceService.expireDealsForFood(connection, foodId);
+                        update.setInt(1, foodId);
+                        if (update.executeUpdate() != 1) {
+                            throw new IllegalStateException(
+                                    "Expired food changed before its review status was saved.");
+                        }
+                    }
+                }
+                MarketplaceService.expireTimedOutDeals(connection);
+                connection.commit();
+            } catch (Exception ex) {
+                connection.rollback();
+                throw ex;
+            }
         } catch (Exception ex) {
             System.err.println("EcoBite expiry check failed: " + ex.getMessage());
         }

@@ -6,6 +6,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.List;
 import java.util.UUID;
 
 /** Runs database-backed checks without opening Swing windows. */
@@ -34,6 +35,17 @@ public class SmokeTest {
         } finally {
             if (connected) {
                 cleanRows();
+            }
+        }
+    }
+
+    private static double foodQuantityById(int foodId) throws Exception {
+        try (Connection connection = DB.get();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT quantity FROM food WHERE id=?")) {
+            statement.setInt(1, foodId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getDouble(1) : 0;
             }
         }
     }
@@ -74,6 +86,10 @@ public class SmokeTest {
                         ngoName, validPassword, "ADMIN");
                 AuthService.Result donorOnAdminTab = AuthService.authenticate(
                         donorName, validPassword, "ADMIN");
+                AuthService.Result ngoOnDonorTab = AuthService.authenticate(
+                        ngoName, validPassword, "DONOR");
+                AuthService.Result donorOnNgoTab = AuthService.authenticate(
+                        donorName, validPassword, "NGO");
                 check("WRONG_TAB".equals(adminOnUserTab.state)
                                 && "ADMIN".equals(adminOnUserTab.role),
                         "admin credentials rejected on the user tab");
@@ -83,14 +99,20 @@ public class SmokeTest {
                 check("WRONG_TAB".equals(donorOnAdminTab.state)
                                 && "USER".equals(donorOnAdminTab.role),
                         "donor credentials rejected on the admin tab");
+                check("WRONG_TAB".equals(ngoOnDonorTab.state)
+                                && "NGO".equals(ngoOnDonorTab.userType),
+                        "NGO credentials rejected on the donor tab");
+                check("WRONG_TAB".equals(donorOnNgoTab.state)
+                                && "DONOR".equals(donorOnNgoTab.userType),
+                        "donor credentials rejected on the NGO tab");
                 check(LoginLockout.remaining("admin", System.currentTimeMillis()) == 0
                                 && LoginLockout.remaining(ngoName, System.currentTimeMillis()) == 0
                                 && LoginLockout.remaining(donorName, System.currentTimeMillis()) == 0,
                         "valid credentials on the wrong tab do not count as bad passwords");
 
                 AuthService.Result adminLogin = AuthService.authenticate("admin", "admin123", "ADMIN");
-                AuthService.Result ngoLogin = AuthService.authenticate(ngoName, validPassword, "USER");
-                AuthService.Result donorLogin = AuthService.authenticate(donorName, validPassword, "USER");
+                AuthService.Result ngoLogin = AuthService.authenticate(ngoName, validPassword, "NGO");
+                AuthService.Result donorLogin = AuthService.authenticate(donorName, validPassword, "DONOR");
                 check(adminLogin.success && "ADMIN".equals(adminLogin.role), "admin login role");
                 check(ngoLogin.success && "NGO".equals(ngoLogin.userType), "NGO login role");
                 check(donorLogin.success && "DONOR".equals(donorLogin.userType), "donor login role");
@@ -168,14 +190,216 @@ public class SmokeTest {
                 int foodA = FoodService.add(PREFIX + "-multi-a", "7", "HUMAN", "24");
                 int foodB = FoodService.add(PREFIX + "-multi-b", "3", "HUMAN", "24");
                 int foodC = FoodService.add(PREFIX + "-multi-c", "2", "HUMAN", "24");
+                int animalFood = FoodService.add(PREFIX + "-multi-animal", "4", "ANIMAL", "24");
+                int marketFood = FoodService.add(PREFIX + "-multi-market",
+                        "10", "ANIMAL", "24", "20");
+                int freeMarketFood = FoodService.add(PREFIX + "-multi-market-free",
+                        "2", "HUMAN", "24", "0");
                 Session.start(secondDonorId, secondDonorName, "USER", "DONOR", "Other Donor");
                 int foodD = FoodService.add(PREFIX + "-multi-d", "1", "HUMAN", "24");
                 int foodF = FoodService.add(PREFIX + "-multi-f", "5", "HUMAN", "24");
+                Session.start(adminId, "admin", "ADMIN", null, "EcoBite Administrator");
+                int adminFood = FoodService.add(PREFIX + "-multi-admin", "6", "HUMAN", "24");
+                List<FoodService.AvailableListing> sharedFood = FoodService.availableHumanFood();
+                List<FoodService.AvailableListing> sharedInventory = FoodService.availableFood();
+                List<FoodService.AvailableListing> animalListings = FoodService.availableAnimalFood();
                 check(foodOwner(foodA) == donorId && foodOwner(foodB) == donorId
-                                && foodOwner(foodD) == secondDonorId,
+                                && foodOwner(animalFood) == donorId && foodOwner(foodD) == secondDonorId,
                         "donor food is linked to its owner");
-                check(countFoodByOwner(donorId) == 3 && countFoodByOwner(secondDonorId) == 2,
+                check(countFoodByOwner(donorId) == 6 && countFoodByOwner(secondDonorId) == 2,
                         "donors see only their own food");
+                check(sharedFood.stream().anyMatch(food -> food.id() == foodA)
+                                && sharedFood.stream().anyMatch(food -> food.id() == foodD)
+                                && sharedFood.stream().anyMatch(food -> food.id() == adminFood),
+                        "shared inventory includes admin and all donors' available human food");
+                check(sharedInventory.stream().anyMatch(food ->
+                                food.id() == animalFood && "ANIMAL".equals(food.type()))
+                                && animalListings.stream().anyMatch(food -> food.id() == animalFood),
+                        "available animal food is listed separately and in shared inventory");
+
+                Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor");
+                check(MarketplaceService.donorListings().stream()
+                                .anyMatch(listing -> listing.id() == marketFood),
+                        "donor marketplace lists the signed-in donor's own food");
+                check(MarketplaceService.donorListings().stream()
+                                .noneMatch(listing -> listing.id() == foodD),
+                        "donor marketplace hides another donor's food");
+                MarketplaceService.setListingPrice(freeMarketFood, "4.50");
+                check(MarketplaceService.donorListings().stream()
+                                .filter(listing -> listing.id() == freeMarketFood)
+                                .findFirst().orElseThrow().pricePerKg()
+                                .compareTo(new java.math.BigDecimal("4.50")) == 0,
+                        "donor can set a listing price");
+                MarketplaceService.setListingPrice(freeMarketFood, "0");
+                check(MarketplaceService.donorListings().stream()
+                                .filter(listing -> listing.id() == freeMarketFood)
+                                .findFirst().orElseThrow().pricePerKg().signum() == 0,
+                        "donor can set a listing free");
+                MarketplaceService.withdrawListing(foodB);
+                check("WITHDRAWN".equals(foodStatusById(foodB)),
+                        "donor can withdraw an unreserved listing");
+
+                Session.start(adminId, "admin", "ADMIN", null, "EcoBite Administrator");
+                java.math.BigDecimal originalMargin = MarketplaceService.adminMargin();
+                try {
+                    MarketplaceService.updateAdminMargin("12.5");
+                    Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO");
+                    check(throwsSecurity(MarketplaceService::donorListings),
+                            "NGO cannot open donor-only listing data");
+                    check(throwsSecurity(() -> MarketplaceService.forceExpireDeal(1, "wrong role")),
+                            "NGO cannot force-expire an admin deal");
+                    check(MarketplaceService.availableListings().stream()
+                                    .anyMatch(listing -> listing.id() == marketFood
+                                            && "ANIMAL".equals(listing.type())),
+                            "NGO sees priced animal marketplace listings");
+                    check(MarketplaceService.availableListings().stream()
+                                    .anyMatch(listing -> listing.id() == freeMarketFood
+                                            && "HUMAN".equals(listing.type())
+                                            && listing.pricePerKg().signum() == 0),
+                            "NGO sees free human-food listings in the marketplace");
+                    int dealId = MarketplaceService.startOffer(marketFood, "4", "15");
+                    check(throwsSecurity(() -> MarketplaceService.setListingPrice(marketFood, "22")),
+                            "NGO cannot change a donor listing price");
+                    check(MarketplaceService.actionCounts().waitingOffers() == 0,
+                            "NGO counters show no incoming offer before a donor response");
+                    Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor");
+                    check(MarketplaceService.actionCounts().waitingOffers() == 1,
+                            "donor counters show an incoming offer");
+                    check(throwsIllegalState(() ->
+                                    MarketplaceService.setListingPrice(marketFood, "22")),
+                            "donor cannot change a listing with an open bargain");
+                    MarketplaceService.respond(dealId, "COUNTER", "18");
+                    Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO");
+                    MarketplaceService.respond(dealId, "ACCEPT", "");
+                    check(MarketplaceService.actionCounts().nextActions() == 1,
+                            "NGO counters show an accepted deal awaiting checkout");
+                    check(throwsSecurity(() ->
+                                    MarketplaceService.confirmOfflinePayment(dealId)),
+                            "NGO cannot confirm a donor's offline payment");
+                    check(MarketplaceService.availableListings().stream()
+                                    .anyMatch(listing -> listing.id() == marketFood
+                                            && listing.quantity().compareTo(
+                                            new java.math.BigDecimal("6")) == 0),
+                            "accepted bargains reserve only their agreed quantity");
+                    check(throwsIllegalArgument(() ->
+                                    MarketplaceService.startOffer(marketFood, "7", "18")),
+                            "new bargains cannot exceed unreserved food quantity");
+                    MarketplaceService.checkout(dealId, "OFFLINE");
+                    check("PAYMENT_PENDING".equals(MarketplaceService.myDeals().stream()
+                                    .filter(deal -> deal.id() == dealId).findFirst().orElseThrow().status()),
+                            "offline checkout waits for donor payment confirmation");
+                    Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor");
+                    check(MarketplaceService.actionCounts().nextActions() == 1,
+                            "donor counters show an offline payment to confirm");
+                    MarketplaceService.confirmOfflinePayment(dealId);
+                    MarketplaceService.Deal paid = MarketplaceService.myDeals().stream()
+                            .filter(deal -> deal.id() == dealId).findFirst().orElseThrow();
+                    check("PAID".equals(paid.status())
+                                    && closeTo(paid.adminEarnings().doubleValue(), 9)
+                                    && closeTo(paid.donorEarnings().doubleValue(), 63),
+                            "accepted price is split between donor and configurable admin margin");
+                    check(MarketplaceUi.receipt(paid).contains("Demo Marketplace Receipt")
+                                    && MarketplaceUi.receipt(paid).contains("Rs. 9.00"),
+                            "NGO and donor can create a matching demo receipt");
+                    check(MarketplaceUi.csvField("Rice, \"fresh\"")
+                                    .equals("\"Rice, \"\"fresh\"\"\""),
+                            "marketplace exports escape commas and quotes");
+                    check(closeTo(foodQuantityById(marketFood), 6)
+                                    && "AVAILABLE".equals(foodStatusById(marketFood)),
+                            "paid partial purchase reduces available food quantity");
+                    Session.start(adminId, "admin", "ADMIN", null, "EcoBite Administrator");
+                    check(closeTo(MarketplaceService.totalAdminEarnings(
+                                    MarketplaceService.allSales().stream()
+                                            .filter(sale -> sale.id() == dealId).toList())
+                                    .doubleValue(), 9),
+                            "admin sales ledger totals paid commission");
+                    MarketplaceService.Sale paidSale = MarketplaceService.allSales().stream()
+                            .filter(sale -> sale.id() == dealId).findFirst().orElseThrow();
+                    java.time.LocalDate paidDate =
+                            paidSale.paidAt().toLocalDateTime().toLocalDate();
+                    ReportService.MarketplaceSnapshot earnings =
+                            ReportService.marketplaceEarnings(paidDate, paidDate);
+                    List<MarketplaceService.Sale> paidSales = earnings.deals().stream()
+                            .filter(sale -> "PAID".equals(sale.status())).toList();
+                    java.math.BigDecimal reportGross = paidSales.stream()
+                            .map(MarketplaceService.Sale::total)
+                            .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+                    java.math.BigDecimal reportDonorProceeds = paidSales.stream()
+                            .map(MarketplaceService.Sale::donorEarnings)
+                            .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+                    check(earnings.deals().stream().anyMatch(sale -> sale.id() == dealId)
+                                    && earnings.gross().compareTo(reportGross) == 0
+                                    && earnings.commission().compareTo(
+                                    MarketplaceService.totalAdminEarnings(paidSales)) == 0
+                                    && earnings.donorProceeds().compareTo(reportDonorProceeds) == 0,
+                            "shared report filters paid sales and reconciles gross, commission, and proceeds");
+                    check(earnings.reconciliationDifference().signum() == 0
+                                    && earnings.unbalancedDeals() == 0
+                                    && earnings.last30Days().size() == 30
+                                    && earnings.last30Days().stream().anyMatch(day ->
+                                    day.date().equals(java.time.LocalDate.now())),
+                            "shared report reconciles paid deals and returns a rolling 30-day series");
+                    check(earnings.topNgos().size() <= 5 && earnings.topDonors().size() <= 5
+                                    && !earnings.topNgos().isEmpty()
+                                    && !earnings.topDonors().isEmpty()
+                                    && earnings.topNgos().get(0).amount().compareTo(
+                                    earnings.topNgos().stream()
+                                            .map(ReportService.PartyTotal::amount)
+                                            .max(java.math.BigDecimal::compareTo)
+                                            .orElseThrow()) == 0
+                                    && earnings.topDonors().get(0).amount().compareTo(
+                                    earnings.topDonors().stream()
+                                            .map(ReportService.PartyTotal::amount)
+                                            .max(java.math.BigDecimal::compareTo)
+                                            .orElseThrow()) == 0,
+                            "shared report ranks top NGOs by spend and donors by proceeds");
+                    java.math.BigDecimal expectedPending = MarketplaceService.allSales().stream()
+                            .filter(sale -> "ACCEPTED".equals(sale.status())
+                                    || "PAYMENT_PENDING".equals(sale.status()))
+                            .map(MarketplaceService.Sale::adminEarnings)
+                            .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+                    check(earnings.pendingCommission().compareTo(expectedPending) == 0
+                                    && earnings.paidDeals() == paidSales.size()
+                                    && earnings.averageCommissionRate().signum() >= 0,
+                            "shared report summarizes open-deal commission and paid-deal metrics");
+                    check(ReportService.marketplaceEarnings(paidDate.plusDays(1),
+                                    paidDate.plusDays(2)).deals().stream()
+                                    .noneMatch(sale -> sale.id() == dealId),
+                            "shared report date range excludes deals outside the selected dates");
+                    check(throwsIllegalArgument(() -> ReportService.marketplaceEarnings(
+                                    paidDate.plusDays(1), paidDate)),
+                            "shared report rejects a reversed date range");
+                    Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor");
+                    check(throwsSecurity(() ->
+                                    ReportService.marketplaceEarnings(null, null)),
+                            "donor cannot access the admin earnings report");
+                    Session.start(adminId, "admin", "ADMIN", null, "EcoBite Administrator");
+                    Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor");
+                    check(throwsSecurity(MarketplaceService::allDeals),
+                            "donor cannot read the admin deals ledger");
+
+                    Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO");
+                    int monitoredDeal = MarketplaceService.startOffer(marketFood, "1", "18");
+                    Session.start(adminId, "admin", "ADMIN", null, "EcoBite Administrator");
+                    check(MarketplaceService.messages(monitoredDeal).stream()
+                                    .anyMatch(message -> message.message().contains("NGO offered")),
+                            "admin can read deal messages for monitoring");
+                    check(throwsIllegalArgument(() ->
+                                    MarketplaceService.forceExpireDeal(monitoredDeal, " ")),
+                            "admin must provide a force-expiry reason");
+                    MarketplaceService.forceExpireDeal(monitoredDeal, "Smoke monitor check");
+                    check(MarketplaceService.allDeals().stream()
+                                    .anyMatch(deal -> deal.id() == monitoredDeal
+                                            && "EXPIRED".equals(deal.status())),
+                            "admin can force-expire an open deal");
+                    check(MarketplaceService.messages(monitoredDeal).stream()
+                                    .anyMatch(message -> message.message()
+                                            .contains("Smoke monitor check")),
+                            "force-expiry reason is saved in the thread");
+                } finally {
+                    Session.start(adminId, "admin", "ADMIN", null, "EcoBite Administrator");
+                    MarketplaceService.updateAdminMargin(originalMargin.toPlainString());
+                }
 
                 Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO");
                 int requestA = createRequest(foodA, ngoId, "Smoke NGO", "Smoke NGO One");
@@ -197,8 +421,7 @@ public class SmokeTest {
                         "NGO cancels pending request and restores food");
 
                 Session.start(adminId, "admin", "ADMIN", null, "EcoBite Administrator");
-                int animal = FoodService.add(PREFIX + "-multi-shelter", "4", "ANIMAL", "24");
-                assignShelter(animal, "Smoke Shelter");
+                assignShelter(animalFood, "Smoke Shelter");
                 discardFood(foodF);
                 check(notificationCount(ngoId, "approved") == 1, "NGO approval notification");
                 check(notificationCount(secondNgoId, "rejected") == 1, "NGO rejection notification");
@@ -210,7 +433,7 @@ public class SmokeTest {
 
                 ReportService.Snapshot after = ReportService.load(java.time.LocalDate.now(),
                         java.time.LocalDate.now());
-                check(closeTo(after.added - before.added, 22), "report total food added");
+                check(closeTo(after.added - before.added, 36), "report total food added");
                 check(closeTo(after.delivered - before.delivered, 7), "report NGO delivered quantity");
                 check(closeTo(after.shelter - before.shelter, 4), "report shelter quantity");
                 check(closeTo(after.discarded - before.discarded, 5), "report discarded quantity");
@@ -225,16 +448,207 @@ public class SmokeTest {
                 check(activityCount(ngoId, "LOGIN_TAB_MISMATCH") >= 1,
                         "wrong login tab is logged without counting a password failure");
                 check(activityCount(ngoId, "LOGIN_FAILURE") >= 5, "failed logins logged");
-                check(activityCount(donorId, "FOOD_ADDED") == 3, "food additions logged");
+                check(activityCount(donorId, "FOOD_ADDED") == 6, "food additions logged");
                 check(activityCount(adminId, "APPROVE") - approveBefore == 1, "approval logged");
                 check(activityCount(adminId, "REJECT") - rejectBefore == 1, "rejection logged");
                 check(activityCount(adminId, "ASSIGN_SHELTER") - shelterBefore == 1,
                         "shelter assignment logged");
                 check(activityCount(adminId, "DISCARD") - discardBefore == 1, "discard logged");
                 check(activityCount(secondDonorId, "PASSWORD_CHANGE") == 1, "password change logged");
+                checkMarketplaceLifecycle(ngoId, ngoName, secondNgoId, secondNgoName,
+                        donorId, donorName);
                 Session.clear();
                 pass("Multi-role signup, authentication, scoped workflows, notices, reports, and user rules");
             }
+
+    /** Exercises marketplace cancellation, withdrawal, timeouts, and food expiry. */
+    private static void checkMarketplaceLifecycle(int ngoId, String ngoName, int secondNgoId,
+                                                  String secondNgoName, int donorId,
+                                                  String donorName) throws Exception {
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        int precisionFood = FoodService.add(PREFIX + "-t2-decimal-rounding",
+                "1.236", "HUMAN", "120");
+        check(foodQuantityDecimalById(precisionFood).compareTo(
+                        new java.math.BigDecimal("1.24")) == 0,
+                "food quantity is stored to two decimal places");
+        pass("Decimal food quantity storage");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        check(throwsIllegalArgument(() -> FoodService.add(
+                        PREFIX + "-t1-below-cent", "0.001", "HUMAN", "120")),
+                "food quantity that rounds below one cent is rejected");
+
+        int cancelFood = addMarketplaceFood(donorId, donorName, "cancel-offer");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        int cancelOffer = MarketplaceService.startOffer(cancelFood, "1", "10");
+        check(throwsIllegalArgument(() -> MarketplaceService.cancelOffer(cancelOffer, " ")),
+                "NGO cancellation requires a reason");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        check(throwsSecurity(() ->
+                        MarketplaceService.cancelOffer(cancelOffer, "wrong account")),
+                "donor cannot cancel an NGO offer");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        MarketplaceService.cancelOffer(cancelOffer, "NGO changed its plans");
+        check("CANCELLED".equals(dealStatus(cancelOffer))
+                        && messageContains(cancelOffer, "NGO changed its plans")
+                        && notificationCount(donorId, "cancel-offer") > 0,
+                "NGO can cancel an open offer with a reason and donor notice");
+
+        int acceptedFood = addMarketplaceFood(donorId, donorName, "cancel-accepted");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        int acceptedDeal = MarketplaceService.startOffer(acceptedFood, "1", "10");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        MarketplaceService.respond(acceptedDeal, "ACCEPT", "");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        MarketplaceService.cancelDeal(acceptedDeal, "The pickup is no longer possible");
+        check("CANCELLED".equals(dealStatus(acceptedDeal))
+                        && messageContains(acceptedDeal, "The pickup is no longer possible"),
+                "NGO can cancel an accepted bargain with a reason");
+
+        int pendingFood = addMarketplaceFood(donorId, donorName, "cancel-pending");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        int pendingDeal = MarketplaceService.startOffer(pendingFood, "1", "10");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        MarketplaceService.respond(pendingDeal, "ACCEPT", "");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        MarketplaceService.checkout(pendingDeal, "OFFLINE");
+        MarketplaceService.cancelDeal(pendingDeal, "Payment arrangement changed");
+        check("CANCELLED".equals(dealStatus(pendingDeal))
+                        && messageContains(pendingDeal, "Payment arrangement changed"),
+                "NGO can cancel a payment-pending bargain with a reason");
+
+        int withdrawFood = addMarketplaceFood(donorId, donorName, "withdraw-pending");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        int withdrawDeal = MarketplaceService.startOffer(withdrawFood, "1", "10");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        MarketplaceService.respond(withdrawDeal, "ACCEPT", "");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        MarketplaceService.checkout(withdrawDeal, "OFFLINE");
+        check(throwsSecurity(() ->
+                        MarketplaceService.withdrawDeal(withdrawDeal, "wrong account")),
+                "NGO cannot withdraw a donor's deal");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        MarketplaceService.withdrawDeal(withdrawDeal, "Transfer was not completed");
+        check("CANCELLED".equals(dealStatus(withdrawDeal))
+                        && messageContains(withdrawDeal, "Transfer was not completed")
+                        && notificationCount(ngoId, "withdraw-pending") > 0,
+                "donor can withdraw a pre-payment deal with a reason and NGO notice");
+
+        int waitingFood = addMarketplaceFood(donorId, donorName, "timeout-48");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        int waitingDeal = MarketplaceService.startOffer(waitingFood, "1", "10");
+        setDealAgeHours(waitingDeal, 49);
+        ExpiryService.checkExpiredFood();
+        check("EXPIRED".equals(dealStatus(waitingDeal))
+                        && messageContains(waitingDeal, "48-hour")
+                        && notificationCount(ngoId, "timeout-48") > 0
+                        && notificationCount(donorId, "timeout-48") > 0,
+                "waiting bargains expire after 48 hours and notify both parties");
+
+        int acceptedTimeoutFood = addMarketplaceFood(donorId, donorName, "timeout-accepted");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        int acceptedTimeout = MarketplaceService.startOffer(acceptedTimeoutFood, "1", "10");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        MarketplaceService.respond(acceptedTimeout, "ACCEPT", "");
+        setDealAgeHours(acceptedTimeout, 73);
+        ExpiryService.checkExpiredFood();
+        check("EXPIRED".equals(dealStatus(acceptedTimeout))
+                        && messageContains(acceptedTimeout, "72-hour"),
+                "accepted bargains expire after 72 hours");
+
+        int paymentTimeoutFood = addMarketplaceFood(donorId, donorName, "timeout-payment");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        int paymentTimeout = MarketplaceService.startOffer(paymentTimeoutFood, "1", "10");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        MarketplaceService.respond(paymentTimeout, "ACCEPT", "");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        MarketplaceService.checkout(paymentTimeout, "OFFLINE");
+        setDealAgeHours(paymentTimeout, 73);
+        ExpiryService.checkExpiredFood();
+        check("EXPIRED".equals(dealStatus(paymentTimeout))
+                        && messageContains(paymentTimeout, "72-hour"),
+                "payment-pending bargains expire after 72 hours");
+
+        int expiredFood = addMarketplaceFood(donorId, donorName, "food-expiry");
+        Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO One");
+        int firstExpiredDeal = MarketplaceService.startOffer(expiredFood, "1", "10");
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        MarketplaceService.respond(firstExpiredDeal, "COUNTER", "11");
+        Session.start(secondNgoId, secondNgoName, "USER", "NGO", "Smoke NGO Two");
+        int secondExpiredDeal = MarketplaceService.startOffer(expiredFood, "1", "10");
+        setFoodExpired(expiredFood);
+        ExpiryService.checkExpiredFood();
+        check("ANIMAL_REVIEW".equals(foodStatusById(expiredFood))
+                        && "EXPIRED".equals(dealStatus(firstExpiredDeal))
+                        && "EXPIRED".equals(dealStatus(secondExpiredDeal))
+                        && messageContains(firstExpiredDeal, "food expired")
+                        && messageContains(secondExpiredDeal, "food expired")
+                        && notificationCount(ngoId, "food-expiry") > 0
+                        && notificationCount(secondNgoId, "food-expiry") > 0
+                        && notificationCount(donorId, "food-expiry") > 0,
+                "human-food expiry transaction expires every open deal and notifies all parties");
+        pass("Marketplace cancellation, withdrawal, and expiry lifecycle");
+    }
+
+    private static int addMarketplaceFood(int donorId, String donorName, String suffix)
+            throws Exception {
+        Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor One");
+        return FoodService.add(PREFIX + "-t1-" + suffix, "10", "HUMAN", "120");
+    }
+
+    private static String dealStatus(int dealId) throws Exception {
+        try (Connection connection = DB.get();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT status FROM marketplace_deals WHERE id=?")) {
+            statement.setInt(1, dealId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getString(1) : null;
+            }
+        }
+    }
+
+    private static java.math.BigDecimal foodQuantityDecimalById(int foodId) throws Exception {
+        try (Connection connection = DB.get();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT quantity FROM food WHERE id=?")) {
+            statement.setInt(1, foodId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getBigDecimal(1) : java.math.BigDecimal.ZERO;
+            }
+        }
+    }
+
+    private static boolean messageContains(int dealId, String fragment) throws Exception {
+        try (Connection connection = DB.get();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT COUNT(*) FROM marketplace_messages WHERE deal_id=? AND message LIKE ?")) {
+            statement.setInt(1, dealId);
+            statement.setString(2, "%" + fragment + "%");
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() && result.getInt(1) > 0;
+            }
+        }
+    }
+
+    private static void setDealAgeHours(int dealId, int hours) throws Exception {
+        java.sql.Timestamp timestamp = new java.sql.Timestamp(
+                System.currentTimeMillis() - hours * 3_600_000L);
+        try (Connection connection = DB.get();
+             PreparedStatement statement = connection.prepareStatement(
+                     "UPDATE marketplace_deals SET updated_at=? WHERE id=?")) {
+            statement.setTimestamp(1, timestamp);
+            statement.setInt(2, dealId);
+            check(statement.executeUpdate() == 1, "deal timestamp updated for timeout test");
+        }
+    }
+
+    private static void setFoodExpired(int foodId) throws Exception {
+        try (Connection connection = DB.get();
+             PreparedStatement statement = connection.prepareStatement(
+                     "UPDATE food SET expiry_time=DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE id=?")) {
+            statement.setInt(1, foodId);
+            check(statement.executeUpdate() == 1, "food expiry timestamp updated for lifecycle test");
+        }
+    }
 
             /** Runs a check and returns true when it throws an argument error. */
             private static boolean throwsIllegalArgument(ThrowingAction action) {
@@ -606,6 +1020,9 @@ public class SmokeTest {
         check(Validator.quantity("5.5") == null, "valid quantity");
         check(Validator.quantity("0") != null && Validator.quantity("100001") != null,
                 "quantity limits");
+        check(Validator.pricePerKg("12.50") == null
+                        && Validator.pricePerKg("-1") != null,
+                "marketplace price validation");
         check(Validator.phone("1234567890") == null
                 && Validator.phone("12345") != null, "phone format");
         check(Validator.required(" ", "Name") != null, "required name");
@@ -838,6 +1255,19 @@ public class SmokeTest {
              PreparedStatement logs = connection.prepareStatement(
                      "DELETE a FROM activity_log a LEFT JOIN users u ON u.id=a.user_id "
                              + "WHERE u.username LIKE ? OR a.details LIKE ? OR a.details LIKE ?");
+             PreparedStatement messages = connection.prepareStatement(
+                     "DELETE m FROM marketplace_messages m JOIN marketplace_deals d ON d.id=m.deal_id "
+                             + "LEFT JOIN food f ON f.id=d.food_id "
+                             + "LEFT JOIN users n ON n.id=d.ngo_id "
+                             + "LEFT JOIN users u ON u.id=d.donor_id "
+                             + "LEFT JOIN users s ON s.id=m.sender_id "
+                             + "WHERE f.food_name LIKE ? OR n.username LIKE ? "
+                             + "OR u.username LIKE ? OR s.username LIKE ?");
+             PreparedStatement deals = connection.prepareStatement(
+                     "DELETE d FROM marketplace_deals d LEFT JOIN food f ON f.id=d.food_id "
+                             + "LEFT JOIN users n ON n.id=d.ngo_id "
+                             + "LEFT JOIN users u ON u.id=d.donor_id "
+                             + "WHERE f.food_name LIKE ? OR n.username LIKE ? OR u.username LIKE ?");
              PreparedStatement food = connection.prepareStatement(
                      "DELETE FROM food WHERE food_name LIKE ?");
              PreparedStatement users = connection.prepareStatement(
@@ -851,6 +1281,15 @@ public class SmokeTest {
             logs.setString(2, TEST_USERS + "%");
             logs.setString(3, "%" + PREFIX + "%");
             logs.executeUpdate();
+            messages.setString(1, PREFIX + "-%");
+            messages.setString(2, TEST_USERS + "%");
+            messages.setString(3, TEST_USERS + "%");
+            messages.setString(4, TEST_USERS + "%");
+            messages.executeUpdate();
+            deals.setString(1, PREFIX + "-%");
+            deals.setString(2, TEST_USERS + "%");
+            deals.setString(3, TEST_USERS + "%");
+            deals.executeUpdate();
             food.setString(1, PREFIX + "-%");
             food.executeUpdate();
             users.setString(1, TEST_USERS + "%");

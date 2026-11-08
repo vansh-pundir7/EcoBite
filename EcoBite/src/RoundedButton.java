@@ -108,6 +108,11 @@ final class RoundedButton extends JButton {
             g.setColor(new Color(0, 0, 0, 30));
             g.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
         }
+        if (hasFocus() && isEnabled()) {
+            g.setColor(LegacyUiStyle.GREEN_LIGHT);
+            g.setStroke(new BasicStroke(2f));
+            g.drawRoundRect(2, 2, getWidth() - 5, getHeight() - 5, 16, 16);
+        }
         g.dispose();
         super.paintComponent(graphics);
     }

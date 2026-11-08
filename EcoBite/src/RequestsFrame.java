@@ -111,7 +111,6 @@ public class RequestsFrame extends JFrame {
                     "No Request Selected", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int requestId = (int) model.getValueAt(table.convertRowIndexToModel(row), 0);
         String note = requestStatus.equals("REJECTED") ? "" : null;
         updateStatus(requestStatus, foodStatus, note);
     }

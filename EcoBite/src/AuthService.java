@@ -15,8 +15,7 @@ final class AuthService {
     /** Checks credentials for one login tab and records which tab was used. */
     static Result authenticate(String username, String password, String loginTab) throws Exception {
         String name = username == null ? "" : username.trim();
-        String tab = "ADMIN".equalsIgnoreCase(loginTab) ? "ADMIN"
-                : "USER".equalsIgnoreCase(loginTab) ? "USER" : "UNSPECIFIED";
+        String tab = normalizeTab(loginTab);
         long remaining = LoginLockout.remaining(name, System.currentTimeMillis());
         if (remaining > 0) {
             return Result.locked(remaining);
@@ -52,14 +51,22 @@ final class AuthService {
                         return Result.inactive();
                     }
                     String role = results.getString("role");
-                    if (("ADMIN".equals(tab) && !"ADMIN".equalsIgnoreCase(role))
-                            || ("USER".equals(tab) && !"USER".equalsIgnoreCase(role))) {
+                    String userType = results.getString("user_type");
+                    boolean correctTab = switch (tab) {
+                        case "ADMIN" -> "ADMIN".equalsIgnoreCase(role);
+                        case "NGO" -> "USER".equalsIgnoreCase(role)
+                                && "NGO".equalsIgnoreCase(userType);
+                        case "DONOR" -> "USER".equalsIgnoreCase(role)
+                                && "DONOR".equalsIgnoreCase(userType);
+                        case "USER" -> "USER".equalsIgnoreCase(role);
+                        default -> true;
+                    };
+                    if (!correctTab) {
                         ActivityLog.record(connection, userId, "LOGIN_TAB_MISMATCH",
                                 "Valid credentials used on the " + tab + " tab.");
                         connection.commit();
-                        return Result.wrongTab(role);
+                        return Result.wrongTab(role, userType);
                     }
-                    String userType = results.getString("user_type");
                     String fullName = results.getString("full_name");
                     boolean mustChange = results.getInt("must_change_password") == 1;
                     if (!stored.startsWith("sha256:")) {
@@ -78,6 +85,17 @@ final class AuthService {
                 }
             }
         }
+    }
+
+    private static String normalizeTab(String loginTab) {
+        if (loginTab == null) {
+            return "UNSPECIFIED";
+        }
+        String tab = loginTab.trim().toUpperCase();
+        return switch (tab) {
+            case "ADMIN", "NGO", "DONOR", "USER" -> tab;
+            default -> "UNSPECIFIED";
+        };
     }
 
     /** Keeps account names short and safe in the activity log. */
@@ -119,8 +137,8 @@ final class AuthService {
             return new Result(false, "INACTIVE", 0, 0, null, null, null, null, false);
         }
 
-        static Result wrongTab(String role) {
-            return new Result(false, "WRONG_TAB", 0, 0, null, role, null, null, false);
+        static Result wrongTab(String role, String userType) {
+            return new Result(false, "WRONG_TAB", 0, 0, null, role, userType, null, false);
         }
 
         static Result locked(long milliseconds) {

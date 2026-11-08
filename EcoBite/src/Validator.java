@@ -1,3 +1,5 @@
+import java.math.BigDecimal;
+
 /** Contains small input checks shared by EcoBite forms. */
 final class Validator {
 
@@ -16,11 +18,23 @@ final class Validator {
     /** Returns a clear error when the quantity is invalid or greater than 100,000 KG. */
     static String quantity(String value) {
         try {
-            double quantity = Double.parseDouble(value.trim());
-            return Double.isFinite(quantity) && quantity > 0 && quantity <= 100_000
+            BigDecimal quantity = new BigDecimal(value == null ? "" : value.trim());
+            return quantity.signum() > 0
+                    && quantity.compareTo(new BigDecimal("100000")) <= 0
                     ? null : "Quantity must be greater than 0 and no more than 100,000 KG.";
         } catch (RuntimeException ex) {
             return "Enter a valid quantity greater than 0.";
+        }
+    }
+
+    /** Checks an INR price per kilogram. */
+    static String pricePerKg(String value) {
+        try {
+            double price = Double.parseDouble(value == null ? "" : value.trim());
+            return Double.isFinite(price) && price >= 0 && price <= 99_999_999.99
+                    ? null : "Price must be between Rs. 0 and Rs. 99,999,999.99 per KG.";
+        } catch (RuntimeException ex) {
+            return "Enter a valid price per KG.";
         }
     }
 

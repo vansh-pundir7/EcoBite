@@ -8,12 +8,14 @@ import java.sql.ResultSet;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
-/** Shows the signed-in NGO or donor their own dashboard and menu. */
+/** Shows the signed-in NGO or donor their own dashboard and shared food listings. */
 public class UserDashboardFrame extends JFrame {
     private final JLabel[] values;
     private final JLabel clock = new JLabel();
     private final RoundedButton notifications =
             new RoundedButton("\uD83D\uDD14  Notifications (0)");
+    private final JLabel marketplaceCounts = new JLabel("Offers: 0 | Actions: 0 | Unread: 0");
+    private final AvailableFoodPanel availableFood;
     private final Timer refreshTimer;
     private final Timer clockTimer;
     private final IdleLogoutManager idleLogout;
@@ -22,16 +24,18 @@ public class UserDashboardFrame extends JFrame {
     public UserDashboardFrame() {
         Access.requireUser();
         LegacyUiStyle.prepare();
+        availableFood = new AvailableFoodPanel();
         boolean ngo = Session.hasUserType("NGO");
-        setSize(980, 680);
-        setMinimumSize(new Dimension(820, 600));
+        setSize(980, 760);
+        setMinimumSize(new Dimension(820, 500));
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
 
         JPanel header = new JPanel(new BorderLayout());
         header.setOpaque(false);
-        header.add(LegacyUiStyle.createHeader("User Dashboard", Session.fullName()),
+        header.add(LegacyUiStyle.createHeader(ngo ? "NGO Dashboard" : "Donor Dashboard",
+                Session.fullName()),
                 BorderLayout.NORTH);
         JPanel headerDetails = new JPanel(new BorderLayout(12, 0));
         headerDetails.setBorder(BorderFactory.createEmptyBorder(8, 22, 8, 22));
@@ -52,7 +56,8 @@ public class UserDashboardFrame extends JFrame {
 
         String[] titles = ngo
                 ? new String[]{"Available food KG", "My pending", "My completed", "My rejected"}
-                : new String[]{"My donations KG", "Available", "Requested", "Completed", "Discarded"};
+                : new String[]{"My donations KG", "Available", "Requested", "Completed",
+                        "Discarded", "Earnings INR"};
         values = new JLabel[titles.length];
         JPanel cards = new JPanel(new GridLayout(1, titles.length, 12, 0));
         cards.setOpaque(false);
@@ -63,31 +68,39 @@ public class UserDashboardFrame extends JFrame {
         }
         JPanel content = new JPanel(new BorderLayout());
         content.setOpaque(false);
-        content.add(LegacyUiStyle.createIntro(
+        JPanel summary = new JPanel(new BorderLayout());
+        summary.setOpaque(false);
+        summary.add(LegacyUiStyle.createIntro(
                 ngo ? "Food for your community" : "Your food donations",
-                ngo ? "Find human food and follow your own requests."
-                        : "Track your own donations from listing to delivery."),
+                ngo ? "Browse human and animal listings; requests are for human food."
+                        : "Donate human or animal food and track your own listings."),
                 BorderLayout.NORTH);
-        content.add(cards, BorderLayout.CENTER);
-        add(LegacyUiStyle.fadeIn(content), BorderLayout.CENTER);
+        summary.add(cards, BorderLayout.CENTER);
+        content.add(summary, BorderLayout.NORTH);
+        content.add(availableFood, BorderLayout.CENTER);
+        JPanel page = new JPanel(new BorderLayout());
+        page.add(LegacyUiStyle.fadeIn(content), BorderLayout.CENTER);
 
-        JPanel menu = new JPanel(new GridLayout(2, 4, 9, 9));
-        menu.setBorder(BorderFactory.createEmptyBorder(10, 20, 18, 20));
+        JPanel menu = new JPanel(new FlowLayout(FlowLayout.CENTER, 9, 8));
+        menu.setOpaque(false);
+        menu.setBorder(BorderFactory.createEmptyBorder(4, 20, 14, 20));
         if (ngo) {
             menu.add(nav("Available Food", () -> new NgoAvailableFoodFrame().setVisible(true)));
             menu.add(nav("My Requests", () -> new NgoRequestsFrame().setVisible(true)));
             menu.add(nav("History", () -> new NgoHistoryFrame().setVisible(true)));
+            menu.add(marketplaceCard(true));
         } else {
             menu.add(nav("Add Food", () -> new AddFoodFrame().setVisible(true)));
             menu.add(nav("My Donations", () -> new MyDonationsFrame(false).setVisible(true)));
             menu.add(nav("History", () -> new MyDonationsFrame(true).setVisible(true)));
+            menu.add(marketplaceCard(false));
         }
-        menu.add(nav("Notifications", () -> new NotificationsFrame().setVisible(true)));
         menu.add(nav("Profile", () -> new ProfileFrame().setVisible(true)));
         menu.add(nav("Change Password", () -> new ChangePasswordFrame(false).setVisible(true)));
         menu.add(nav("Help", () -> new HelpFrame().setVisible(true)));
         menu.add(nav("Logout", this::logout));
-        add(menu, BorderLayout.SOUTH);
+        page.add(menu, BorderLayout.SOUTH);
+        add(LegacyUiStyle.scrollablePage(page), BorderLayout.CENTER);
         notifications.addActionListener(event -> {
             Access.requireUser();
             new NotificationsFrame().setVisible(true);
@@ -106,6 +119,7 @@ public class UserDashboardFrame extends JFrame {
                 refreshTimer.stop();
                 clockTimer.stop();
                 idleLogout.stop();
+                availableFood.stop();
             }
         });
         LegacyUiStyle.styleFrame(this);
@@ -113,12 +127,21 @@ public class UserDashboardFrame extends JFrame {
 
     /** Loads only the shared food listing or this user's own account totals. */
     private void loadSummary() {
+        if (!Session.hasRole("USER")) {
+            refreshTimer.stop();
+            clockTimer.stop();
+            idleLogout.stop();
+            availableFood.stop();
+            return;
+        }
         Access.requireUser();
         String sql;
         if (Session.hasUserType("NGO")) {
             sql = "SELECT "
-                    + "(SELECT COALESCE(SUM(quantity),0) FROM food "
-                    + "WHERE type='HUMAN' AND status='AVAILABLE'),"
+                    + "(SELECT COALESCE(SUM(f.quantity-COALESCE((SELECT SUM(d.quantity) "
+                    + "FROM marketplace_deals d WHERE d.food_id=f.id AND d.status IN "
+                    + "('WAITING_DONOR','WAITING_NGO','ACCEPTED','PAYMENT_PENDING')),0)),0) "
+                    + "FROM food f WHERE f.type='HUMAN' AND f.status='AVAILABLE'),"
                     + "(SELECT COUNT(*) FROM requests WHERE user_id=? AND status='PENDING'),"
                     + "(SELECT COUNT(*) FROM requests WHERE user_id=? AND status='COMPLETED'),"
                     + "(SELECT COUNT(*) FROM requests WHERE user_id=? AND status='REJECTED')";
@@ -128,7 +151,9 @@ public class UserDashboardFrame extends JFrame {
                     + "COALESCE(SUM(CASE WHEN status='REQUESTED' THEN quantity ELSE 0 END),0),"
                     + "COALESCE(SUM(CASE WHEN status='COMPLETED' THEN quantity ELSE 0 END),0),"
                     + "COALESCE(SUM(CASE WHEN status='DISCARDED' THEN quantity ELSE 0 END),0) "
-                    + "FROM food WHERE donor_id=?";
+                    + ", (SELECT COALESCE(SUM(ROUND(quantity*price_per_kg"
+                    + "*(1-admin_commission_percent/100),2)),0) FROM marketplace_deals "
+                    + "WHERE donor_id=? AND status='PAID') FROM food WHERE donor_id=?";
         }
         try (Connection connection = DB.get();
              PreparedStatement statement = connection.prepareStatement(sql)) {
@@ -138,13 +163,19 @@ public class UserDashboardFrame extends JFrame {
                 }
             } else {
                 statement.setInt(1, Session.userId());
+                statement.setInt(2, Session.userId());
             }
             try (ResultSet result = statement.executeQuery()) {
                 if (result.next()) {
                     for (int i = 0; i < values.length; i++) {
                         double value = result.getDouble(i + 1);
-                        values[i].setText(i == 0 || !Session.hasUserType("NGO")
-                                ? String.format("%.2f", value) : Integer.toString((int) value));
+                        if (!Session.hasUserType("NGO") && i == values.length - 1) {
+                            values[i].setText(MarketplaceService.money(
+                                    java.math.BigDecimal.valueOf(value)));
+                        } else {
+                            values[i].setText(i == 0 || !Session.hasUserType("NGO")
+                                    ? String.format("%.2f", value) : Integer.toString((int) value));
+                        }
                     }
                 }
             }
@@ -153,6 +184,43 @@ public class UserDashboardFrame extends JFrame {
         } catch (Exception ex) {
             System.err.println("EcoBite user dashboard load failed: " + ex.getMessage());
             values[0].setText("Unavailable");
+        }
+        loadMarketplaceCounts();
+    }
+
+    /** Builds a role-owned marketplace shortcut with live offer and unread counts. */
+    private JPanel marketplaceCard(boolean ngo) {
+        JPanel card = new GradientPanel(new BorderLayout(0, 3),
+                LegacyUiStyle.SURFACE_RAISED, LegacyUiStyle.SURFACE);
+        card.setBorder(BorderFactory.createEmptyBorder(5, 9, 5, 9));
+        RoundedButton open = new RoundedButton(ngo ? "Marketplace" : "Marketplace & Sales");
+        marketplaceCounts.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        marketplaceCounts.setForeground(LegacyUiStyle.MUTED);
+        LegacyUiStyle.preserveLabelStyle(marketplaceCounts);
+        card.add(open, BorderLayout.CENTER);
+        card.add(marketplaceCounts, BorderLayout.SOUTH);
+        open.addActionListener(event -> {
+            Access.requireUser();
+            if (ngo) {
+                new NgoMarketplaceFrame().setVisible(true);
+            } else {
+                new DonorMarketplaceFrame().setVisible(true);
+            }
+        });
+        return card;
+    }
+
+    /** Refreshes the signed-in user's waiting, next-action, and unread counts. */
+    private void loadMarketplaceCounts() {
+        Access.requireUser();
+        try {
+            MarketplaceService.ActionCounts counts = MarketplaceService.actionCounts();
+            marketplaceCounts.setText("Offers: " + counts.waitingOffers()
+                    + " | Actions: " + counts.nextActions()
+                    + " | Unread: " + counts.unreadNotifications());
+        } catch (Exception ex) {
+            System.err.println("EcoBite marketplace counters load failed: " + ex.getMessage());
+            marketplaceCounts.setText("Marketplace counts unavailable");
         }
     }
 

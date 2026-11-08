@@ -5,7 +5,6 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
@@ -79,17 +78,13 @@ public class FoodListFrame extends JFrame {
         pulseTimer.stop();
         model.setRowCount(0);
         expiries.clear();
-        String sql = "SELECT id, food_name, quantity, expiry_time, status FROM food "
-                + "WHERE type='HUMAN' AND status='AVAILABLE' ORDER BY expiry_time";
-        try (Connection connection = DB.get();
-             PreparedStatement statement = connection.prepareStatement(sql);
-             ResultSet results = statement.executeQuery()) {
-            while (results.next()) {
-                Timestamp expiry = results.getTimestamp("expiry_time");
+        try {
+            for (FoodService.AvailableListing listing : FoodService.availableHumanFood()) {
+                Timestamp expiry = listing.expiry();
                 expiries.add(expiry);
-                model.addRow(new Object[]{results.getInt("id"), results.getString("food_name"),
-                        results.getDouble("quantity"), formatTimeLeft(expiry, System.currentTimeMillis()),
-                        results.getString("status")});
+                model.addRow(new Object[]{listing.id(), listing.name(),
+                        listing.quantity(), formatTimeLeft(expiry, System.currentTimeMillis()),
+                        "AVAILABLE"});
             }
             ((CardLayout) tableArea.getLayout()).show(tableArea,
                     model.getRowCount() == 0 ? "empty" : "table");
@@ -102,6 +97,11 @@ public class FoodListFrame extends JFrame {
 
     /** Refreshes only the countdown text using timestamps already loaded in memory. */
     private void updateCountdowns() {
+        if (!Session.hasRole("ADMIN")) {
+            countdownTimer.stop();
+            pulseTimer.stop();
+            return;
+        }
         Access.requireAdmin();
         long now = System.currentTimeMillis();
         boolean urgent = false;

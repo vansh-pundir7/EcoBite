@@ -1,4 +1,7 @@
 -- Existing databases are upgraded by src/SchemaUpdater.java at application startup.
--- The updater checks information_schema before adding each column, index, key, or table.
+-- The updater safely migrates food.quantity to DECIMAL(12,2), converts marketplace
+-- foreign keys to RESTRICT, and adds version-gated quantity, price, and commission checks.
+-- It checks information_schema before adding each column, index, key, or table.
+-- Marketplace online payment is simulated for coursework; no card or bank payments are processed.
 -- Back up the database before the first launch after this upgrade.
 -- This file intentionally contains no unconditional ALTER, UPDATE, DELETE, or DROP statements.

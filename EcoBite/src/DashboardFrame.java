@@ -14,6 +14,16 @@ public class DashboardFrame extends JFrame {
     private final AnimatedCounter[] values = new AnimatedCounter[5];
     private final ExpiringBadge expiringLabel = new ExpiringBadge();
     private final FoodBarChart chart = new FoodBarChart();
+    private final MarketplaceEarningsChart marketplaceEarningsChart =
+            new MarketplaceEarningsChart();
+    private final JLabel[] marketplaceMetrics = {
+            new JLabel(), new JLabel(), new JLabel(),
+            new JLabel(), new JLabel(), new JLabel(),
+            new JLabel(), new JLabel(), new JLabel()
+    };
+    private final JLabel marketplaceEarningsStatus = new JLabel("Demo payments");
+    private final JLabel topDonors = new JLabel("Top donors: Loading...");
+    private final JLabel topNgos = new JLabel("Top NGOs by spend: Loading...");
     private final Timer pulseTimer;
     private final Timer clockTimer;
     private final IdleLogoutManager idleLogout;
@@ -25,7 +35,7 @@ public class DashboardFrame extends JFrame {
         Access.requireAdmin();
         LegacyUiStyle.prepare();
         setSize(1000, 760);
-        setMinimumSize(new Dimension(850, 660));
+        setMinimumSize(new Dimension(850, 500));
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
@@ -73,9 +83,11 @@ public class DashboardFrame extends JFrame {
         chartArea.add(titleRow, BorderLayout.NORTH);
         chartArea.add(chart, BorderLayout.CENTER);
         content.add(chartArea, BorderLayout.CENTER);
-        add(LegacyUiStyle.fadeIn(content), BorderLayout.CENTER);
+        content.add(marketplaceEarningsCard(), BorderLayout.SOUTH);
+        JPanel page = new JPanel(new BorderLayout());
+        page.add(LegacyUiStyle.fadeIn(content), BorderLayout.CENTER);
 
-        JPanel menu = new JPanel(new GridLayout(2, 5, 10, 10));
+        JPanel menu = new JPanel(new GridLayout(4, 3, 12, 10));
         menu.setOpaque(false);
         menu.setBorder(BorderFactory.createEmptyBorder(6, 24, 18, 24));
         RoundedButton addButton = navButton("ADD FOOD", "＋", LegacyUiStyle.GREEN_LIGHT, "primary");
@@ -86,12 +98,16 @@ public class DashboardFrame extends JFrame {
         RoundedButton usersButton = navButton("MANAGE USERS", "♙", LegacyUiStyle.BLUE, null);
         RoundedButton reportsButton = navButton("REPORTS", "▥", LegacyUiStyle.PURPLE, null);
         RoundedButton activityButton = navButton("ACTIVITY LOG", "≡", LegacyUiStyle.ORANGE, null);
+        RoundedButton marketplaceButton = navButton(
+                "MARKETPLACE", "₹", LegacyUiStyle.GREEN_LIGHT, null);
         RoundedButton logoutButton = navButton("LOG OUT", "⇥", LegacyUiStyle.DANGER, "danger");
         for (JButton button : new JButton[]{addButton, listButton, animalButton,
-                requestsButton, historyButton, usersButton, reportsButton, activityButton, logoutButton}) {
+                requestsButton, historyButton, usersButton, reportsButton, activityButton,
+                marketplaceButton, logoutButton}) {
             menu.add(button);
         }
-        add(menu, BorderLayout.SOUTH);
+        page.add(menu, BorderLayout.SOUTH);
+        add(LegacyUiStyle.scrollablePage(page), BorderLayout.CENTER);
         addButton.addActionListener(event -> {
             Access.requireAdmin();
             new AddFoodFrame().setVisible(true);
@@ -123,6 +139,10 @@ public class DashboardFrame extends JFrame {
         activityButton.addActionListener(event -> {
             Access.requireAdmin();
             new ActivityLogFrame().setVisible(true);
+        });
+        marketplaceButton.addActionListener(event -> {
+            Access.requireAdmin();
+            new AdminMarketplaceFrame().setVisible(true);
         });
         logoutButton.addActionListener(event -> logout());
 
@@ -211,6 +231,109 @@ public class DashboardFrame extends JFrame {
             expiringLabel.setText("Dashboard data unavailable; check MySQL.");
             expiringLabel.setCount(0);
         }
+        loadMarketplaceEarnings();
+    }
+
+    private JPanel marketplaceEarningsCard() {
+        JPanel card = new GradientPanel(new BorderLayout(0, 10),
+                LegacyUiStyle.SURFACE_RAISED, LegacyUiStyle.SURFACE, 18);
+        card.putClientProperty("ecobite.card", Boolean.TRUE);
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(LegacyUiStyle.BORDER),
+                BorderFactory.createEmptyBorder(14, 16, 14, 16)));
+        JPanel heading = new JPanel(new BorderLayout(8, 0));
+        heading.setOpaque(false);
+        JLabel title = new JLabel("Marketplace Earnings");
+        title.setFont(LegacyUiStyle.BODY_BOLD);
+        title.setForeground(LegacyUiStyle.GREEN_LIGHT);
+        LegacyUiStyle.preserveLabelStyle(title);
+        marketplaceEarningsStatus.setForeground(LegacyUiStyle.MUTED);
+        LegacyUiStyle.preserveLabelStyle(marketplaceEarningsStatus);
+        heading.add(title, BorderLayout.WEST);
+        heading.add(marketplaceEarningsStatus, BorderLayout.CENTER);
+        RoundedButton open = navButton("OPEN EARNINGS REPORT", "₹",
+                LegacyUiStyle.GREEN_LIGHT, "primary");
+        open.addActionListener(event -> {
+            Access.requireAdmin();
+            new AdminMarketplaceFrame().setVisible(true);
+        });
+        heading.add(open, BorderLayout.EAST);
+
+        JPanel metrics = new JPanel(new GridLayout(3, 3, 8, 6));
+        metrics.setOpaque(false);
+        for (JLabel metric : marketplaceMetrics) {
+            metric.setForeground(LegacyUiStyle.TEXT);
+            LegacyUiStyle.preserveLabelStyle(metric);
+            metrics.add(metric);
+        }
+        marketplaceEarningsChart.setPreferredSize(new Dimension(850, 200));
+        JPanel chartPanel = new JPanel(new BorderLayout());
+        chartPanel.setOpaque(false);
+        chartPanel.add(marketplaceEarningsChart, BorderLayout.CENTER);
+        JPanel parties = new JPanel(new GridLayout(2, 1, 0, 3));
+        parties.setOpaque(false);
+        topDonors.setForeground(LegacyUiStyle.MUTED);
+        topNgos.setForeground(LegacyUiStyle.MUTED);
+        LegacyUiStyle.preserveLabelStyle(topDonors);
+        LegacyUiStyle.preserveLabelStyle(topNgos);
+        parties.add(topDonors);
+        parties.add(topNgos);
+
+        card.add(heading, BorderLayout.NORTH);
+        card.add(metrics, BorderLayout.CENTER);
+        JPanel bottom = new JPanel(new BorderLayout(0, 6));
+        bottom.setOpaque(false);
+        bottom.add(chartPanel, BorderLayout.CENTER);
+        bottom.add(parties, BorderLayout.SOUTH);
+        card.add(bottom, BorderLayout.SOUTH);
+        return card;
+    }
+
+    private void loadMarketplaceEarnings() {
+        Access.requireAdmin();
+        try {
+            ReportService.MarketplaceSnapshot report =
+                    ReportService.marketplaceEarnings(null, null);
+            marketplaceMetrics[0].setText("Commission earned: "
+                    + MarketplaceService.money(report.commission()));
+            marketplaceMetrics[1].setText("Earned today: "
+                    + MarketplaceService.money(report.earnedToday()));
+            marketplaceMetrics[2].setText("Earned this month: "
+                    + MarketplaceService.money(report.earnedThisMonth()));
+            marketplaceMetrics[3].setText("Pending commission: "
+                    + MarketplaceService.money(report.pendingCommission()));
+            marketplaceMetrics[4].setText("Gross sales: "
+                    + MarketplaceService.money(report.gross()));
+            marketplaceMetrics[5].setText("Paid deals: " + report.paidDeals());
+            marketplaceMetrics[6].setText("Average commission rate: "
+                    + report.averageCommissionRate().toPlainString() + "%");
+            marketplaceMetrics[7].setText("Current commission rate: "
+                    + report.currentCommissionRate().toPlainString() + "%");
+            marketplaceMetrics[8].setText("Donor proceeds: "
+                    + MarketplaceService.money(report.donorProceeds()));
+            marketplaceEarningsChart.setDays(report.last30Days());
+            topDonors.setText(topPartyText("Top donors", report.topDonors()));
+            topNgos.setText(topPartyText("Top NGOs by spend", report.topNgos()));
+            marketplaceEarningsStatus.setText("Demo payments | Reconciliation "
+                    + (report.unbalancedDeals() == 0
+                    && report.reconciliationDifference().signum() == 0 ? "balanced" : "mismatch"));
+            marketplaceEarningsStatus.setForeground(report.unbalancedDeals() == 0
+                    && report.reconciliationDifference().signum() == 0
+                    ? LegacyUiStyle.GREEN_LIGHT : LegacyUiStyle.DANGER);
+        } catch (Exception ex) {
+            System.err.println("EcoBite marketplace earnings card failed: " + ex.getMessage());
+            marketplaceEarningsStatus.setText("Demo payments unavailable; open the report to retry.");
+            marketplaceEarningsStatus.setForeground(LegacyUiStyle.DANGER);
+        }
+    }
+
+    private static String topPartyText(String title, java.util.List<ReportService.PartyTotal> rows) {
+        if (rows.isEmpty()) {
+            return title + ": none";
+        }
+        return title + ": " + rows.stream().map(row -> row.name() + " ("
+                + MarketplaceService.money(row.amount()) + ")")
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     /** Reads dashboard totals and the near-expiry count in one query. */
@@ -460,8 +583,6 @@ public class DashboardFrame extends JFrame {
 
     /** Draws animated category bars and a human-versus-animal donut chart. */
     private static final class FoodBarChart extends JPanel {
-        private double human;
-        private double animal;
         private double shownHuman;
         private double shownAnimal;
         private double targetHuman;
@@ -487,8 +608,6 @@ public class DashboardFrame extends JFrame {
         }
 
         void setValues(double human, double animal) {
-            this.human = human;
-            this.animal = animal;
             targetHuman = human;
             targetAnimal = animal;
             animation.restart();

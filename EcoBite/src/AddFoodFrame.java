@@ -9,8 +9,9 @@ public class AddFoodFrame extends JFrame {
     private final PlaceholderTextField nameField = new PlaceholderTextField("e.g. Fresh vegetables", 20);
     private final PlaceholderTextField quantityField = new PlaceholderTextField("e.g. 12.5", 20);
     private final PlaceholderTextField hoursField = new PlaceholderTextField("e.g. 4", 20);
-    private final JToggleButton humanToggle = new TypeToggle("HUMAN");
-    private final JToggleButton animalToggle = new TypeToggle("ANIMAL");
+    private final PlaceholderTextField priceField = new PlaceholderTextField("e.g. 25.00", 20);
+    private final JToggleButton humanToggle = new TypeToggle("HUMAN FOOD");
+    private final JToggleButton animalToggle = new TypeToggle("ANIMAL FOOD");
     private final JLabel nameHint = new JLabel("Up to 50 characters.");
     private final JLabel quantityHint = new JLabel("Greater than 0 and up to 100,000 KG.");
     private final JLabel hoursHint = new JLabel("Choose a quick expiry or enter up to 8,760 hours.");
@@ -24,6 +25,7 @@ public class AddFoodFrame extends JFrame {
         }
         LegacyUiStyle.prepare();
         hoursField.setText("4");
+        priceField.setText("10.00");
         setSize(700, 600);
         setMinimumSize(new Dimension(620, 550));
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
@@ -39,6 +41,10 @@ public class AddFoodFrame extends JFrame {
         addField(form, 2, "Food type", createTypeSelector(),
                 styledHint("Choose the intended food category."));
         addField(form, 3, "Expiry (hours)", createExpiryEditor(), hoursHint);
+        if (Session.hasUserType("DONOR")) {
+            addField(form, 4, "Price per KG (INR)", priceField,
+                    styledHint("Set 0 to list as a free donation; a positive price enables bargaining."));
+        }
 
         JPanel center = new JPanel(new BorderLayout());
         center.setOpaque(false);
@@ -82,10 +88,7 @@ public class AddFoodFrame extends JFrame {
         group.add(humanToggle);
         group.add(animalToggle);
         humanToggle.setSelected(true);
-        animalToggle.setVisible(Session.hasRole("ADMIN"));
-        if (Session.hasUserType("DONOR")) {
-            humanToggle.setText("HUMAN FOOD");
-        }
+        animalToggle.setVisible(Session.hasRole("ADMIN") || Session.hasUserType("DONOR"));
         JPanel selector = new JPanel(new GridLayout(1, 2, 4, 0));
         selector.setOpaque(false);
         selector.add(humanToggle);
@@ -199,7 +202,6 @@ public class AddFoodFrame extends JFrame {
             showMessage(error, JOptionPane.WARNING_MESSAGE);
             return;
         }
-        double quantity = Double.parseDouble(quantityField.getText().trim());
         double hours;
         try {
             hours = Double.parseDouble(hoursField.getText().trim());
@@ -214,8 +216,15 @@ public class AddFoodFrame extends JFrame {
         }
 
         try {
+            String price = Session.hasUserType("DONOR") ? priceField.getText().trim() : "0";
+            error = Validator.pricePerKg(price);
+            if (error != null) {
+                showMessage(error, JOptionPane.WARNING_MESSAGE);
+                return;
+            }
             FoodService.add(name, quantityField.getText().trim(),
-                    humanToggle.isSelected() ? "HUMAN" : "ANIMAL", hoursField.getText().trim());
+                    animalToggle.isSelected() ? "ANIMAL" : "HUMAN",
+                    hoursField.getText().trim(), price);
             Toast.show(this, "Food was added successfully.");
             nameField.setText("");
             quantityField.setText("");

@@ -21,14 +21,64 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS food (
     id INT AUTO_INCREMENT PRIMARY KEY,
     food_name VARCHAR(50) NOT NULL,
-    quantity DOUBLE NOT NULL,
+    quantity DECIMAL(12,2) NOT NULL,
     type VARCHAR(10) NOT NULL,
     prepared_time DATETIME NOT NULL,
     expiry_time DATETIME NOT NULL,
     status VARCHAR(20) NOT NULL,
+    price_per_kg DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     donor_id INT NULL,
     INDEX idx_food_donor_status (donor_id, status),
+    CONSTRAINT chk_food_quantity_nonnegative CHECK (quantity >= 0),
+    CONSTRAINT chk_food_price_nonnegative CHECK (price_per_kg >= 0),
     CONSTRAINT fk_food_donor FOREIGN KEY (donor_id) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    setting_key VARCHAR(60) PRIMARY KEY,
+    setting_value VARCHAR(100) NOT NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+INSERT IGNORE INTO app_settings (setting_key, setting_value)
+VALUES ('admin_commission_percent', '10.00');
+
+CREATE TABLE IF NOT EXISTS marketplace_deals (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    food_id INT NOT NULL,
+    ngo_id INT NOT NULL,
+    donor_id INT NOT NULL,
+    quantity DECIMAL(12,2) NOT NULL,
+    price_per_kg DECIMAL(10,2) NOT NULL,
+    admin_commission_percent DECIMAL(5,2) NOT NULL DEFAULT 10.00,
+    status VARCHAR(24) NOT NULL,
+    payment_method VARCHAR(20) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_market_deals_ngo_status (ngo_id, status),
+    INDEX idx_market_deals_donor_status (donor_id, status),
+    INDEX idx_market_deals_food_status (food_id, status),
+    CONSTRAINT chk_market_deal_quantity_positive CHECK (quantity > 0),
+    CONSTRAINT chk_market_deal_price_nonnegative CHECK (price_per_kg >= 0),
+    CONSTRAINT chk_market_deal_commission_range
+        CHECK (admin_commission_percent BETWEEN 0 AND 50),
+    CONSTRAINT fk_market_deals_food FOREIGN KEY (food_id) REFERENCES food(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_market_deals_ngo FOREIGN KEY (ngo_id) REFERENCES users(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_market_deals_donor FOREIGN KEY (donor_id) REFERENCES users(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS marketplace_messages (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    deal_id INT NOT NULL,
+    sender_id INT NOT NULL,
+    price_per_kg DECIMAL(10,2) NOT NULL,
+    message VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_market_messages_deal_created (deal_id, created_at),
+    CONSTRAINT fk_market_messages_deal FOREIGN KEY (deal_id)
+        REFERENCES marketplace_deals(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_market_messages_sender FOREIGN KEY (sender_id)
+        REFERENCES users(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE IF NOT EXISTS requests (

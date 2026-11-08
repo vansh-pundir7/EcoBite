@@ -3,6 +3,8 @@ import javax.swing.plaf.basic.BasicScrollBarUI;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.JTableHeader;
 import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 
 /** Provides EcoBite's shared colors, components, and recursive Swing styling. */
@@ -47,9 +49,20 @@ final class LegacyUiStyle {
         UIManager.put("TextField.font", BODY);
         UIManager.put("TextField.background", new Color(17, 32, 27));
         UIManager.put("TextField.foreground", TEXT);
+        UIManager.put("TextField.caretForeground", GREEN_LIGHT);
         UIManager.put("PasswordField.font", BODY);
         UIManager.put("PasswordField.background", new Color(17, 32, 27));
         UIManager.put("PasswordField.foreground", TEXT);
+        UIManager.put("TextArea.font", BODY);
+        UIManager.put("TextArea.background", new Color(17, 32, 27));
+        UIManager.put("TextArea.foreground", TEXT);
+        UIManager.put("TextArea.caretForeground", GREEN_LIGHT);
+        UIManager.put("ComboBox.background", new Color(17, 32, 27));
+        UIManager.put("ComboBox.foreground", TEXT);
+        UIManager.put("ComboBox.selectionBackground", new Color(25, 105, 76));
+        UIManager.put("ComboBox.selectionForeground", Color.WHITE);
+        UIManager.put("CheckBox.font", BODY);
+        UIManager.put("CheckBox.foreground", TEXT);
         UIManager.put("Table.font", BODY);
         UIManager.put("TableHeader.font", BODY_BOLD);
         UIManager.put("Table.background", SURFACE);
@@ -69,6 +82,16 @@ final class LegacyUiStyle {
     /** Wraps content in a brief EDT-driven fade-in transition. */
     static JPanel fadeIn(JComponent content) {
         return new FadePanel(content);
+    }
+
+    static JScrollPane scrollablePage(JComponent content) {
+        JScrollPane scroll = new JScrollPane(content,
+                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getVerticalScrollBar().setUnitIncrement(24);
+        scroll.getHorizontalScrollBar().setUnitIncrement(24);
+        return scroll;
     }
 
     static JPanel createHeader(String section) {
@@ -189,10 +212,16 @@ final class LegacyUiStyle {
                     styleTable(table);
                 } else if (component instanceof JTextField field) {
                     styleTextField(field);
+                } else if (component instanceof JTextArea area) {
+                    styleTextArea(area);
                 } else if (component instanceof JComboBox<?> comboBox) {
                     comboBox.setFont(BODY);
                     comboBox.setForeground(TEXT);
                     comboBox.setBackground(new Color(17, 32, 27));
+                } else if (component instanceof JCheckBox checkBox) {
+                    checkBox.setFont(BODY);
+                    checkBox.setForeground(TEXT);
+                    checkBox.setOpaque(false);
                 } else if (component instanceof JScrollPane scrollPane) {
                     styleScrollPane(scrollPane);
                 }
@@ -208,9 +237,36 @@ final class LegacyUiStyle {
         field.setForeground(TEXT);
         field.setBackground(new Color(17, 32, 27));
         field.setCaretColor(GREEN_LIGHT);
-        field.setBorder(BorderFactory.createCompoundBorder(
+        field.setBorder(focusBorder(field.hasFocus()));
+        field.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent event) {
+                field.setBorder(focusBorder(true));
+            }
+
+            @Override
+            public void focusLost(FocusEvent event) {
+                field.setBorder(focusBorder(false));
+            }
+        });
+    }
+
+    private static void styleTextArea(JTextArea area) {
+        area.setFont(BODY);
+        area.setForeground(TEXT);
+        area.setBackground(new Color(17, 32, 27));
+        area.setCaretColor(GREEN_LIGHT);
+        area.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(BORDER),
                 BorderFactory.createEmptyBorder(7, 9, 7, 9)));
+    }
+
+    private static javax.swing.border.Border focusBorder(boolean focused) {
+        Color color = focused ? GREEN_LIGHT : BORDER;
+        int width = focused ? 2 : 1;
+        return BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(color, width),
+                BorderFactory.createEmptyBorder(7, 9, 7, 9));
     }
 
     private static void styleScrollPane(JScrollPane scrollPane) {
