@@ -17,6 +17,10 @@ final class MarketplaceService {
     private MarketplaceService() {
     }
 
+    private static String truncateNotification(String message) {
+        return message.substring(0, Math.min(255, message.length()));
+    }
+
     static List<Listing> availableListings() throws Exception {
         Access.requireNgo();
         String sql = "SELECT f.id, f.food_name, f.type, f.quantity - COALESCE(("
@@ -46,7 +50,8 @@ final class MarketplaceService {
         Access.requireUser();
         boolean ngo = Session.hasUserType("NGO");
         String owner = ngo ? "d.ngo_id" : "d.donor_id";
-        String sql = "SELECT d.id, f.food_name, f.type, d.quantity, d.price_per_kg, "
+        String sql = "SELECT d.id, f.food_name, f.type, d.quantity, f.price_per_kg AS asking_price, "
+                + "d.price_per_kg, "
                 + "d.admin_commission_percent, d.status, d.payment_method, "
                 + "n.full_name AS ngo_name, u.full_name AS donor_name, d.created_at "
                 + "FROM marketplace_deals d JOIN food f ON f.id=d.food_id "
@@ -60,6 +65,7 @@ final class MarketplaceService {
                 while (result.next()) {
                     deals.add(new Deal(result.getInt("id"), result.getString("food_name"),
                             result.getString("type"), result.getBigDecimal("quantity"),
+                            result.getBigDecimal("asking_price"),
                             result.getBigDecimal("price_per_kg"),
                             result.getBigDecimal("admin_commission_percent"),
                             result.getString("status"), result.getString("payment_method"),
@@ -200,9 +206,9 @@ final class MarketplaceService {
                 addMessage(connection, dealId, Session.userId(), deal.pricePerKg,
                         "Admin expired this bargain: " + reason);
                 Notifications.send(connection, deal.ngoId,
-                        "Admin expired your bargain for " + deal.foodName + ".");
+                        "Admin expired your bargain for " + deal.foodName + ".", "DEAL", dealId);
                 Notifications.send(connection, deal.donorId,
-                        "Admin expired the bargain for " + deal.foodName + ".");
+                        "Admin expired the bargain for " + deal.foodName + ".", "DEAL", dealId);
                 ActivityLog.record(connection, Session.userId(), "MARKET_FORCE_EXPIRE",
                         "Expired marketplace bargain " + dealId + ": " + reason);
                 connection.commit();
@@ -223,7 +229,7 @@ final class MarketplaceService {
     static int startOffer(int foodId, String quantityText, String priceText) throws Exception {
         Access.requireNgo();
         BigDecimal quantity = positiveAmount(quantityText, "Quantity");
-        BigDecimal price = positiveAmount(priceText, "Offer per KG");
+        BigDecimal price = nonnegativeAmount(priceText, "Offer per KG");
         try (Connection connection = DB.get()) {
             connection.setAutoCommit(false);
             try {
@@ -275,9 +281,79 @@ final class MarketplaceService {
                 addMessage(connection, dealId, Session.userId(), price,
                         "NGO offered " + money(price) + " per KG for " + quantity + " KG.");
                 Notifications.send(connection, donorId, "New bargain offer for " + foodName
-                        + ": " + quantity + " KG at " + money(price) + " per KG.");
+                        + ": " + quantity + " KG at " + money(price) + " per KG.", "DEAL", dealId);
                 ActivityLog.record(connection, Session.userId(), "MARKET_OFFER",
                         "Started a bargain for food item " + foodId + ".");
+                connection.commit();
+                return dealId;
+            } catch (Exception ex) {
+                connection.rollback();
+                throw ex;
+            }
+        }
+    }
+
+    static int buyNow(int foodId, String quantityText) throws Exception {
+        Access.requireNgo();
+        BigDecimal quantity = positiveAmount(quantityText, "Quantity");
+        try (Connection connection = DB.get()) {
+            connection.setAutoCommit(false);
+            try {
+                int donorId;
+                BigDecimal free;
+                BigDecimal askingPrice;
+                String foodName;
+                try (PreparedStatement food = connection.prepareStatement(
+                        "SELECT id, donor_id, food_name, quantity, price_per_kg, status, expiry_time "
+                                + "FROM food WHERE id=? FOR UPDATE")) {
+                    food.setInt(1, foodId);
+                    try (ResultSet result = food.executeQuery()) {
+                        if (!result.next() || !"AVAILABLE".equals(result.getString("status"))
+                                || result.getTimestamp("expiry_time").getTime()
+                                <= System.currentTimeMillis()) {
+                            throw new IllegalStateException("This listing is no longer available.");
+                        }
+                        donorId = result.getInt("donor_id");
+                        if (result.wasNull() || donorId <= 0 || donorId == Session.userId()) {
+                            throw new IllegalStateException("This listing cannot be purchased.");
+                        }
+                        foodName = result.getString("food_name");
+                        askingPrice = result.getBigDecimal("price_per_kg");
+                        free = remainingQuantity(connection, foodId, result.getBigDecimal("quantity"));
+                    }
+                }
+                if (quantity.compareTo(free) > 0) {
+                    throw new IllegalArgumentException("Only " + free.toPlainString()
+                            + " KG is currently available.");
+                }
+                int dealId;
+                try (PreparedStatement insert = connection.prepareStatement(
+                        "INSERT INTO marketplace_deals (food_id, ngo_id, donor_id, quantity, "
+                                + "price_per_kg, admin_commission_percent, status) "
+                                + "VALUES (?, ?, ?, ?, ?, ?, 'ACCEPTED')",
+                        Statement.RETURN_GENERATED_KEYS)) {
+                    insert.setInt(1, foodId);
+                    insert.setInt(2, Session.userId());
+                    insert.setInt(3, donorId);
+                    insert.setBigDecimal(4, quantity);
+                    insert.setBigDecimal(5, askingPrice);
+                    insert.setBigDecimal(6, adminMargin(connection));
+                    insert.executeUpdate();
+                    try (ResultSet keys = insert.getGeneratedKeys()) {
+                        if (!keys.next()) {
+                            throw new IllegalStateException("The bargain id was not returned.");
+                        }
+                        dealId = keys.getInt(1);
+                    }
+                }
+                addMessage(connection, dealId, Session.userId(), askingPrice,
+                        "NGO bought at listed price.");
+                Notifications.send(connection, donorId, "NGO bought " + quantity
+                        + " KG of " + foodName + " at " + money(askingPrice)
+                        + " per KG; awaiting payment.", "DEAL", dealId);
+                ActivityLog.record(connection, Session.userId(), "MARKET_BUY_NOW",
+                        "Bought " + quantity + " KG of food item " + foodId
+                                + " at the listed price.");
                 connection.commit();
                 return dealId;
             } catch (Exception ex) {
@@ -291,7 +367,7 @@ final class MarketplaceService {
         Access.requireUser();
         String normalizedAction = action == null ? "" : action.trim().toUpperCase();
         BigDecimal price = "COUNTER".equals(normalizedAction)
-                ? positiveAmount(priceText, "Counter offer per KG") : null;
+                ? nonnegativeAmount(priceText, "Counter offer per KG") : null;
         try (Connection connection = DB.get()) {
             connection.setAutoCommit(false);
             try {
@@ -322,7 +398,8 @@ final class MarketplaceService {
                         addMessage(connection, dealId, Session.userId(), deal.pricePerKg,
                                 "Offer accepted at " + money(deal.pricePerKg) + " per KG.");
                         Notifications.send(connection, otherUser, "Your bargain for " + foodName
-                                + " was accepted. Complete checkout from Marketplace.");
+                                + " was accepted at " + money(deal.pricePerKg) + " per KG. "
+                                + "Complete checkout from Marketplace.", "DEAL", dealId);
                     }
                     case "COUNTER" -> {
                         String nextStatus = donor ? "WAITING_NGO" : "WAITING_DONOR";
@@ -339,14 +416,15 @@ final class MarketplaceService {
                                 (donor ? "Donor" : "NGO") + " countered at "
                                         + money(price) + " per KG.");
                         Notifications.send(connection, otherUser, "New counteroffer for "
-                                + foodName + ": " + money(price) + " per KG.");
+                                + foodName + ": " + deal.quantity + " KG at " + money(price)
+                                + " per KG.", "DEAL", dealId);
                     }
                     case "REJECT" -> {
                         updateStatus(connection, dealId, expected, "REJECTED");
                         addMessage(connection, dealId, Session.userId(), deal.pricePerKg,
                                 "Offer declined.");
                         Notifications.send(connection, otherUser, "Your bargain for " + foodName
-                                + " was declined.");
+                                + " was declined.", "DEAL", dealId);
                     }
                     default -> throw new IllegalArgumentException("Choose accept, counter, or reject.");
                 }
@@ -384,8 +462,9 @@ final class MarketplaceService {
                 updateStatus(connection, dealId, deal.status, "CANCELLED");
                 addMessage(connection, dealId, Session.userId(), deal.pricePerKg,
                         "Donor withdrew before payment. Reason: " + reason);
-                Notifications.send(connection, deal.ngoId, "The donor withdrew the bargain for "
-                        + deal.foodName + " before payment.");
+                Notifications.send(connection, deal.ngoId, truncateNotification(
+                        "The donor withdrew the bargain for " + deal.foodName + " before payment. Reason: "
+                                + reason), "DEAL", dealId);
                 ActivityLog.record(connection, Session.userId(), "MARKET_WITHDRAW_DEAL",
                         "Withdrew marketplace bargain " + dealId + ": " + reason);
                 connection.commit();
@@ -415,8 +494,9 @@ final class MarketplaceService {
                 String stage = openOffer ? "bargain" : "accepted bargain";
                 addMessage(connection, dealId, Session.userId(), deal.pricePerKg,
                         "NGO cancelled the " + stage + ". Reason: " + reason);
-                Notifications.send(connection, deal.donorId, "The NGO cancelled its bargain for "
-                        + deal.foodName + ".");
+                Notifications.send(connection, deal.donorId, truncateNotification(
+                        "The NGO cancelled its bargain for " + deal.foodName + ". Reason: "
+                                + reason), "DEAL", dealId);
                 ActivityLog.record(connection, Session.userId(),
                         openOffer ? "MARKET_CANCEL" : "MARKET_CANCEL_DEAL",
                         "Cancelled marketplace bargain " + dealId + ": " + reason);
@@ -497,8 +577,8 @@ final class MarketplaceService {
         updateStatus(connection, deal.id, deal.status, "EXPIRED");
         addMessage(connection, deal.id, deal.donorId, deal.pricePerKg, "System: " + reason);
         String notice = "Marketplace bargain for " + deal.foodName + " expired.";
-        Notifications.send(connection, deal.ngoId, notice);
-        Notifications.send(connection, deal.donorId, notice);
+        Notifications.send(connection, deal.ngoId, notice, "DEAL", deal.id);
+        Notifications.send(connection, deal.donorId, notice, "DEAL", deal.id);
     }
 
     static void checkout(int dealId, String method) throws Exception {
@@ -517,7 +597,7 @@ final class MarketplaceService {
                 if ("DEMO_ONLINE".equals(paymentMethod)) {
                     markPaid(connection, deal);
                     Notifications.send(connection, deal.donorId, "Demo online payment recorded for "
-                            + deal.foodName + ". No real money was transferred.");
+                            + deal.foodName + ". No real money was transferred.", "DEAL", dealId);
                 } else {
                     try (PreparedStatement update = connection.prepareStatement(
                             "UPDATE marketplace_deals SET status='PAYMENT_PENDING', "
@@ -528,12 +608,12 @@ final class MarketplaceService {
                     addMessage(connection, dealId, Session.userId(), deal.pricePerKg,
                             "NGO selected offline payment; donor confirmation is required.");
                     Notifications.send(connection, deal.donorId, "Offline payment is awaiting your "
-                            + "confirmation for " + deal.foodName + ".");
+                            + "confirmation for " + deal.foodName + ".", "DEAL", dealId);
                 }
                 Notifications.send(connection, deal.ngoId, "Checkout updated for " + deal.foodName
                         + (paymentMethod.equals("DEMO_ONLINE")
                         ? ". Demo payment is complete; no real money was transferred."
-                        : ". The donor must confirm offline payment."));
+                        : ". The donor must confirm offline payment."), "DEAL", dealId);
                 ActivityLog.record(connection, Session.userId(), "MARKET_CHECKOUT",
                         "Selected " + paymentMethod + " for marketplace bargain " + dealId + ".");
                 connection.commit();
@@ -556,9 +636,9 @@ final class MarketplaceService {
                 }
                 markPaid(connection, deal);
                 Notifications.send(connection, deal.ngoId, "Offline payment was recorded for "
-                        + deal.foodName + ".");
+                        + deal.foodName + ".", "DEAL", dealId);
                 Notifications.send(connection, deal.donorId, "Offline payment was recorded for "
-                        + deal.foodName + ". Your donor proceeds are now visible.");
+                        + deal.foodName + ". Your donor proceeds are now visible.", "DEAL", dealId);
                 ActivityLog.record(connection, Session.userId(), "MARKET_OFFLINE_PAID",
                         "Confirmed offline payment for marketplace bargain " + dealId + ".");
                 connection.commit();
@@ -727,6 +807,22 @@ final class MarketplaceService {
     }
 
     private static BigDecimal positiveAmount(String text, String label) {
+        BigDecimal value = amount(text, label);
+        if (value.signum() <= 0) {
+            throw new IllegalArgumentException(label + " must be greater than zero.");
+        }
+        return value;
+    }
+
+    private static BigDecimal nonnegativeAmount(String text, String label) {
+        BigDecimal value = amount(text, label);
+        if (value.signum() < 0) {
+            throw new IllegalArgumentException(label + " cannot be negative.");
+        }
+        return value;
+    }
+
+    private static BigDecimal amount(String text, String label) {
         BigDecimal value;
         try {
             value = new BigDecimal(text == null ? "" : text.trim())
@@ -734,8 +830,8 @@ final class MarketplaceService {
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException(label + " must be a valid amount.", ex);
         }
-        if (value.signum() <= 0 || value.precision() > 10) {
-            throw new IllegalArgumentException(label + " must be greater than zero.");
+        if (value.precision() > 10) {
+            throw new IllegalArgumentException(label + " is too large.");
         }
         return value;
     }
@@ -854,7 +950,7 @@ final class MarketplaceService {
     record ActionCounts(int waitingOffers, int nextActions, int unreadNotifications) {
     }
 
-    record Deal(int id, String foodName, String type, BigDecimal quantity,
+    record Deal(int id, String foodName, String type, BigDecimal quantity, BigDecimal askingPrice,
                 BigDecimal pricePerKg, BigDecimal commissionPercent, String status,
                 String paymentMethod, String ngoName, String donorName, Timestamp createdAt) {
         BigDecimal total() {

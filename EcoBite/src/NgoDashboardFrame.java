@@ -20,6 +20,7 @@ public class NgoDashboardFrame extends JFrame {
     private final Timer refreshTimer;
     private final Timer clockTimer;
     private final IdleLogoutManager idleLogout;
+    private int previousUnreadCount = -1;
 
     /** Creates the home screen for NGO users. */
     public NgoDashboardFrame() {
@@ -116,7 +117,7 @@ public class NgoDashboardFrame extends JFrame {
                 + "(SELECT COALESCE(SUM(f.quantity-COALESCE((SELECT SUM(d.quantity) "
                 + "FROM marketplace_deals d WHERE d.food_id=f.id AND d.status IN "
                 + "('WAITING_DONOR','WAITING_NGO','ACCEPTED','PAYMENT_PENDING')),0)),0) "
-                + "FROM food f WHERE f.type='HUMAN' AND f.status='AVAILABLE'),"
+                + "FROM food f WHERE f.type IN ('HUMAN','ANIMAL') AND f.status='AVAILABLE'),"
                 + "(SELECT COUNT(*) FROM requests WHERE user_id=? AND status='PENDING'),"
                 + "(SELECT COUNT(*) FROM requests WHERE user_id=? AND status='COMPLETED'),"
                 + "(SELECT COUNT(*) FROM requests WHERE user_id=? AND status='REJECTED')";
@@ -153,9 +154,17 @@ public class NgoDashboardFrame extends JFrame {
         LegacyUiStyle.preserveLabelStyle(marketplaceCounts);
         card.add(open, BorderLayout.CENTER);
         card.add(marketplaceCounts, BorderLayout.SOUTH);
-        open.addActionListener(event -> {
+        Runnable openMarketplace = () -> {
             Access.requireNgo();
             new NgoMarketplaceFrame().setVisible(true);
+        };
+        open.addActionListener(event -> openMarketplace.run());
+        marketplaceCounts.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        marketplaceCounts.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent event) {
+                openMarketplace.run();
+            }
         });
         return card;
     }
@@ -165,6 +174,10 @@ public class NgoDashboardFrame extends JFrame {
         Access.requireNgo();
         try {
             MarketplaceService.ActionCounts counts = MarketplaceService.actionCounts();
+            if (previousUnreadCount >= 0 && counts.unreadNotifications() > previousUnreadCount) {
+                Toast.show(this, "New notification");
+            }
+            previousUnreadCount = counts.unreadNotifications();
             marketplaceCounts.setText("Offers: " + counts.waitingOffers()
                     + " | Checkout: " + counts.nextActions()
                     + " | Unread: " + counts.unreadNotifications());

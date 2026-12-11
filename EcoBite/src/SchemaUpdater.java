@@ -59,6 +59,10 @@ final class SchemaUpdater {
                     + "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
                     + "INDEX idx_notifications_user_read (user_id, is_read), "
                     + "CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users(id))");
+            addColumn(connection, "notifications", "type",
+                    "ALTER TABLE notifications ADD COLUMN type VARCHAR(20) NULL");
+            addColumn(connection, "notifications", "ref_id",
+                    "ALTER TABLE notifications ADD COLUMN ref_id INT NULL");
             execute(connection, "CREATE TABLE IF NOT EXISTS app_settings ("
                     + "setting_key VARCHAR(60) PRIMARY KEY, setting_value VARCHAR(100) NOT NULL, "
                     + "updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP "

@@ -172,10 +172,11 @@ public class RequestsFrame extends JFrame {
                             : " Reason: " + note.substring(0, Math.min(170, note.length())));
                     Notifications.send(connection, ngoId, requestStatus.equals("COMPLETED")
                             ? "Your food request was approved."
-                            : rejectedMessage);
+                            : rejectedMessage, "REQUEST", requestId);
                 }
                 if (requestStatus.equals("COMPLETED") && donorId != null) {
-                    Notifications.send(connection, donorId, "Your food donation was taken by an NGO.");
+                    Notifications.send(connection, donorId,
+                            "Your food donation was taken by an NGO.", "REQUEST", requestId);
                 }
                 ActivityLog.record(connection, Session.userId(),
                         requestStatus.equals("COMPLETED") ? "APPROVE" : "REJECT",

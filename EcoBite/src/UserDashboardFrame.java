@@ -19,6 +19,7 @@ public class UserDashboardFrame extends JFrame {
     private final Timer refreshTimer;
     private final Timer clockTimer;
     private final IdleLogoutManager idleLogout;
+    private int previousUnreadCount = -1;
 
     /** Creates the private dashboard for the signed-in user. */
     public UserDashboardFrame() {
@@ -199,12 +200,20 @@ public class UserDashboardFrame extends JFrame {
         LegacyUiStyle.preserveLabelStyle(marketplaceCounts);
         card.add(open, BorderLayout.CENTER);
         card.add(marketplaceCounts, BorderLayout.SOUTH);
-        open.addActionListener(event -> {
+        Runnable openMarketplace = () -> {
             Access.requireUser();
             if (ngo) {
                 new NgoMarketplaceFrame().setVisible(true);
             } else {
                 new DonorMarketplaceFrame().setVisible(true);
+            }
+        };
+        open.addActionListener(event -> openMarketplace.run());
+        marketplaceCounts.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        marketplaceCounts.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent event) {
+                openMarketplace.run();
             }
         });
         return card;
@@ -215,8 +224,13 @@ public class UserDashboardFrame extends JFrame {
         Access.requireUser();
         try {
             MarketplaceService.ActionCounts counts = MarketplaceService.actionCounts();
+            if (previousUnreadCount >= 0 && counts.unreadNotifications() > previousUnreadCount) {
+                Toast.show(this, "New notification");
+            }
+            previousUnreadCount = counts.unreadNotifications();
             marketplaceCounts.setText("Offers: " + counts.waitingOffers()
-                    + " | Actions: " + counts.nextActions()
+                    + (Session.hasUserType("NGO") ? " | Checkout: " : " | Payment: ")
+                    + counts.nextActions()
                     + " | Unread: " + counts.unreadNotifications());
         } catch (Exception ex) {
             System.err.println("EcoBite marketplace counters load failed: " + ex.getMessage());

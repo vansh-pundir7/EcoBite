@@ -252,6 +252,10 @@ public class SmokeTest {
                                     .anyMatch(listing -> listing.id() == marketFood
                                             && "ANIMAL".equals(listing.type())),
                             "NGO sees priced animal marketplace listings");
+                    check(FoodService.availableFood().stream()
+                                    .anyMatch(food -> food.id() == animalFood
+                                            && "ANIMAL".equals(food.type())),
+                            "NGO available-food inventory includes animal food");
                     check(MarketplaceService.availableListings().stream()
                                     .anyMatch(listing -> listing.id() == freeMarketFood
                                             && "HUMAN".equals(listing.type())
@@ -270,6 +274,8 @@ public class SmokeTest {
                             "donor cannot change a listing with an open bargain");
                     MarketplaceService.respond(dealId, "COUNTER", "18");
                     Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO");
+                    check(hasTypedNotification(ngoId, "DEAL", dealId, "4.00 KG at Rs. 18.00"),
+                            "counteroffer notification includes quantity, price, and deal target");
                     MarketplaceService.respond(dealId, "ACCEPT", "");
                     check(MarketplaceService.actionCounts().nextActions() == 1,
                             "NGO counters show an accepted deal awaiting checkout");
@@ -298,6 +304,17 @@ public class SmokeTest {
                                     && closeTo(paid.adminEarnings().doubleValue(), 9)
                                     && closeTo(paid.donorEarnings().doubleValue(), 63),
                             "accepted price is split between donor and configurable admin margin");
+                    Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO");
+                    int freeDealId = MarketplaceService.startOffer(freeMarketFood, "1", "0");
+                    Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor");
+                    MarketplaceService.respond(freeDealId, "ACCEPT", "");
+                    Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO");
+                    check(MarketplaceService.myDeals().stream()
+                                    .anyMatch(deal -> deal.id() == freeDealId
+                                            && "ACCEPTED".equals(deal.status())
+                                            && deal.total().signum() == 0),
+                            "NGO can agree to a zero-price free marketplace listing");
+                    MarketplaceService.cancelDeal(freeDealId, "Smoke test cleanup");
                     check(MarketplaceUi.receipt(paid).contains("Demo Marketplace Receipt")
                                     && MarketplaceUi.receipt(paid).contains("Rs. 9.00"),
                             "NGO and donor can create a matching demo receipt");
@@ -307,6 +324,54 @@ public class SmokeTest {
                     check(closeTo(foodQuantityById(marketFood), 6)
                                     && "AVAILABLE".equals(foodStatusById(marketFood)),
                             "paid partial purchase reduces available food quantity");
+                    int buyNowId = MarketplaceService.buyNow(marketFood, "2");
+                    MarketplaceService.Deal bought = MarketplaceService.myDeals().stream()
+                            .filter(deal -> deal.id() == buyNowId).findFirst().orElseThrow();
+                    check("ACCEPTED".equals(bought.status())
+                                    && bought.askingPrice().compareTo(new java.math.BigDecimal("20")) == 0
+                                    && bought.pricePerKg().compareTo(bought.askingPrice()) == 0
+                                    && bought.total().compareTo(new java.math.BigDecimal("40.00")) == 0,
+                            "buy now accepts the listed price and reserves the requested quantity");
+                    Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor");
+                    long buyNoticeId;
+                    try (Connection connection = DB.get();
+                         PreparedStatement statement = connection.prepareStatement(
+                                 "SELECT id, message FROM notifications WHERE user_id=? "
+                                         + "AND type='DEAL' AND ref_id=? ORDER BY id DESC LIMIT 1")) {
+                        statement.setInt(1, donorId);
+                        statement.setInt(2, buyNowId);
+                        try (java.sql.ResultSet result = statement.executeQuery()) {
+                            check(result.next() && result.getString(2).contains("awaiting payment"),
+                                    "buy now notifies the donor with a deal deep link");
+                            buyNoticeId = result.getLong(1);
+                        }
+                    }
+                    Notifications.markRead(buyNoticeId);
+                    try (Connection connection = DB.get();
+                         PreparedStatement statement = connection.prepareStatement(
+                                 "SELECT is_read FROM notifications WHERE id=? AND user_id=?")) {
+                        statement.setLong(1, buyNoticeId);
+                        statement.setInt(2, donorId);
+                        try (java.sql.ResultSet result = statement.executeQuery()) {
+                            check(result.next() && result.getInt(1) == 1,
+                                    "a notification can be marked read by its owner");
+                        }
+                    }
+                    Session.start(ngoId, ngoName, "USER", "NGO", "Smoke NGO");
+                    MarketplaceService.cancelDeal(buyNowId, "Smoke test cancellation reason");
+                    Session.start(donorId, donorName, "USER", "DONOR", "Smoke Donor");
+                    try (Connection connection = DB.get();
+                         PreparedStatement statement = connection.prepareStatement(
+                                 "SELECT message FROM notifications WHERE user_id=? "
+                                         + "AND type='DEAL' AND ref_id=? ORDER BY id DESC LIMIT 1")) {
+                        statement.setInt(1, donorId);
+                        statement.setInt(2, buyNowId);
+                        try (java.sql.ResultSet result = statement.executeQuery()) {
+                            check(result.next()
+                                            && result.getString(1).contains("Smoke test cancellation reason"),
+                                    "cancellation notifications include their reason");
+                        }
+                    }
                     Session.start(adminId, "admin", "ADMIN", null, "EcoBite Administrator");
                     check(closeTo(MarketplaceService.totalAdminEarnings(
                                     MarketplaceService.allSales().stream()
@@ -427,6 +492,9 @@ public class SmokeTest {
                 check(notificationCount(secondNgoId, "rejected") == 1, "NGO rejection notification");
                 check(notificationCount(donorId, "taken") == 1, "donor approval notification");
                 check(notificationCount(secondDonorId, "discarded") == 1, "donor discard notification");
+                check(hasTypedNotification(ngoId, "REQUEST", requestA, "approved")
+                                && hasTypedNotification(donorId, "REQUEST", requestA, "taken"),
+                        "request notifications include the request deep link");
                 check("COMPLETED".equals(requestStatus(requestA))
                                 && "REJECTED".equals(requestStatus(requestB)),
                         "NGO sees completed and rejected request states");
@@ -818,9 +886,11 @@ public class SmokeTest {
                             food.executeUpdate();
                         }
                         Notifications.send(connection, ngoId, status.equals("COMPLETED")
-                                ? "Your food request was approved." : "Your food request was rejected.");
+                                ? "Your food request was approved." : "Your food request was rejected.",
+                                "REQUEST", requestId);
                         if (status.equals("COMPLETED")) {
-                            Notifications.send(connection, donorId, "Your food donation was taken by an NGO.");
+                            Notifications.send(connection, donorId,
+                                    "Your food donation was taken by an NGO.", "REQUEST", requestId);
                         }
                         ActivityLog.record(connection, Session.userId(),
                                 status.equals("COMPLETED") ? "APPROVE" : "REJECT",
@@ -978,6 +1048,22 @@ public class SmokeTest {
                     statement.setString(2, "%" + fragment + "%");
                     try (ResultSet result = statement.executeQuery()) {
                         return result.next() ? result.getInt(1) : 0;
+                    }
+                }
+            }
+
+            private static boolean hasTypedNotification(int userId, String type, int reference,
+                                                        String messageFragment) throws Exception {
+                try (Connection connection = DB.get();
+                     PreparedStatement statement = connection.prepareStatement(
+                             "SELECT 1 FROM notifications WHERE user_id=? AND type=? AND ref_id=? "
+                                     + "AND message LIKE ? LIMIT 1")) {
+                    statement.setInt(1, userId);
+                    statement.setString(2, type);
+                    statement.setInt(3, reference);
+                    statement.setString(4, "%" + messageFragment + "%");
+                    try (ResultSet result = statement.executeQuery()) {
+                        return result.next();
                     }
                 }
             }

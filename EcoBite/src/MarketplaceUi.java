@@ -3,6 +3,8 @@ import javax.swing.event.TableModelEvent;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.Timestamp;
@@ -79,6 +81,51 @@ final class MarketplaceUi {
             LegacyUiStyle.setButtonStyle(button, variant);
         }
         return button;
+    }
+
+    /** Converts a deal status into a useful action cue for the signed-in party. */
+    static String statusText(String status, String role) {
+        return switch (status) {
+            case "WAITING_NGO" -> "NGO".equals(role) ? "Your turn - respond" : "Waiting for NGO";
+            case "WAITING_DONOR" -> "DONOR".equals(role)
+                    ? "Your turn - respond" : "Waiting for donor";
+            case "ACCEPTED" -> "NGO".equals(role) ? "Ready to pay" : "Waiting for NGO";
+            case "PAYMENT_PENDING" -> "DONOR".equals(role)
+                    ? "Your turn - respond" : "Waiting for donor";
+            case "PAID" -> "Paid";
+            case "REJECTED" -> "Declined";
+            case "CANCELLED" -> "Cancelled";
+            case "EXPIRED" -> "Expired";
+            default -> status;
+        };
+    }
+
+    /** Confirms a direct purchase at a listing's asking price and creates its deal. */
+    static Integer buyNow(JFrame frame, MarketplaceService.Listing listing) throws Exception {
+        JTextField quantity = new JTextField(listing.quantity().toPlainString(), 12);
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        fields.add(new JLabel("Food"));
+        fields.add(new JLabel(listing.name() + " (" + listing.type() + ")"));
+        fields.add(new JLabel("Available (KG)"));
+        fields.add(new JLabel(listing.quantity().toPlainString()));
+        fields.add(new JLabel("Buy quantity (KG)"));
+        fields.add(quantity);
+        if (JOptionPane.showConfirmDialog(frame, fields, "Buy at Listed Price",
+                JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+            return null;
+        }
+        BigDecimal amount = new BigDecimal(quantity.getText().trim())
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal total = amount.multiply(listing.pricePerKg())
+                .setScale(2, RoundingMode.HALF_UP);
+        if (JOptionPane.showConfirmDialog(frame, "Buy " + amount.toPlainString() + " KG of "
+                        + listing.name() + " (" + listing.type() + ") at "
+                        + MarketplaceService.money(listing.pricePerKg()) + "/KG? Total: "
+                        + MarketplaceService.money(total),
+                "Confirm Buy Now", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
+            return null;
+        }
+        return MarketplaceService.buyNow(listing.id(), quantity.getText());
     }
 
     /** Runs a screen action after checking its role and reports all failures in a dialog. */

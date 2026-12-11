@@ -8,25 +8,39 @@ import java.util.List;
 public class DonorMarketplaceFrame extends JFrame {
     private static final String ROLE = "DONOR";
     private final DefaultTableModel listingModel = MarketplaceUi.model(
-            "ID", "Food", "Type", "KG", "Price/KG", "Status", "Open deals", "Expires");
+            "ID", "Food", "Type", "KG", "Asking Price/KG", "Status", "Open deals", "Expires");
     private final DefaultTableModel offersModel = dealModel();
     private final DefaultTableModel paymentModel = dealModel();
     private final DefaultTableModel salesModel = dealModel();
     private final JTable listings = MarketplaceUi.table(
             listingModel, 55, 180, 85, 85, 105, 110, 100, 145);
     private final JTable offers = MarketplaceUi.table(
-            offersModel, 55, 170, 80, 90, 100, 145, 130);
+            offersModel, 55, 170, 70, 105, 105, 95, 145, 145);
     private final JTable payments = MarketplaceUi.table(
-            paymentModel, 55, 170, 80, 90, 100, 145, 130);
+            paymentModel, 55, 170, 70, 105, 105, 95, 145, 145);
     private final JTable sales = MarketplaceUi.table(
-            salesModel, 55, 170, 80, 90, 100, 145, 130);
+            salesModel, 55, 170, 70, 105, 105, 95, 145, 145);
     private final JLabel proceeds = new JLabel("Rs. 0.00");
     private final JLabel saleCount = new JLabel("0");
+    private final JTabbedPane tabs = new JTabbedPane();
+    private final JCheckBox showClosed = new JCheckBox("Show closed");
+    private final JButton acceptOffer = MarketplaceUi.button("ACCEPT", "primary");
+    private final JButton counterOffer = MarketplaceUi.button("COUNTER", null);
+    private final JButton declineOffer = MarketplaceUi.button("DECLINE", "danger");
+    private final JButton withdrawOffer = MarketplaceUi.button("WITHDRAW DEAL", "danger");
+    private final JButton confirmPayment = MarketplaceUi.button("CONFIRM OFFLINE PAYMENT", "primary");
+    private final JButton withdrawPayment = MarketplaceUi.button("WITHDRAW DEAL", "danger");
+    private final JButton withdrawListing = MarketplaceUi.button("WITHDRAW LISTING", "danger");
     private List<MarketplaceService.DonorListing> myListings = List.of();
     private List<MarketplaceService.Deal> deals = List.of();
 
     /** Creates the donor-only marketplace and its four role-owned tabs. */
     public DonorMarketplaceFrame() {
+        this(0, 0);
+    }
+
+    /** Opens the requested tab and selects the referenced deal when available. */
+    public DonorMarketplaceFrame(int initialTab, int initialDealId) {
         Access.requireDonor();
         LegacyUiStyle.prepare();
         setTitle("EcoBite - Donor Marketplace");
@@ -36,13 +50,13 @@ public class DonorMarketplaceFrame extends JFrame {
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
         add(LegacyUiStyle.createHeader("Donor Marketplace", Session.fullName()), BorderLayout.NORTH);
-        JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("My Listings", listingsTab());
         tabs.addTab("Incoming Offers", offersTab());
         tabs.addTab("Payments to Confirm", paymentsTab());
         tabs.addTab("Sales & Proceeds", salesTab());
         add(tabs, BorderLayout.CENTER);
         MarketplaceUi.run(this, ROLE, this::refresh);
+        openDeal(initialTab, initialDealId);
         LegacyUiStyle.styleFrame(this);
     }
 
@@ -53,7 +67,7 @@ public class DonorMarketplaceFrame extends JFrame {
                 BorderLayout.CENTER);
         JButton setPrice = MarketplaceUi.button("SET / CHANGE PRICE", "primary");
         JButton free = MarketplaceUi.button("SET FREE", null);
-        JButton withdraw = MarketplaceUi.button("WITHDRAW LISTING", "danger");
+        JButton withdraw = withdrawListing;
         JButton refreshButton = MarketplaceUi.button("REFRESH", null);
         panel.add(MarketplaceUi.actionStrip(setPrice, free, withdraw, refreshButton),
                 BorderLayout.SOUTH);
@@ -61,6 +75,8 @@ public class DonorMarketplaceFrame extends JFrame {
         free.addActionListener(event -> MarketplaceUi.run(this, ROLE, () -> setPrice("0")));
         withdraw.addActionListener(event -> MarketplaceUi.run(this, ROLE, this::withdraw));
         refreshButton.addActionListener(event -> MarketplaceUi.run(this, ROLE, this::refresh));
+        listings.getSelectionModel().addListSelectionListener(event -> updateListingActions());
+        updateListingActions();
         return panel;
     }
 
@@ -69,10 +85,13 @@ public class DonorMarketplaceFrame extends JFrame {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.add(MarketplaceUi.tablePanel(offers, "No incoming offers are waiting."),
                 BorderLayout.CENTER);
-        JButton accept = MarketplaceUi.button("ACCEPT", "primary");
-        JButton counter = MarketplaceUi.button("COUNTER", null);
-        JButton decline = MarketplaceUi.button("DECLINE", "danger");
-        JButton withdraw = MarketplaceUi.button("WITHDRAW DEAL", "danger");
+        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
+        top.add(showClosed);
+        panel.add(top, BorderLayout.NORTH);
+        JButton accept = acceptOffer;
+        JButton counter = counterOffer;
+        JButton decline = declineOffer;
+        JButton withdraw = withdrawOffer;
         JButton thread = MarketplaceUi.button("MESSAGE THREAD", null);
         JButton refreshButton = MarketplaceUi.button("REFRESH", null);
         panel.add(MarketplaceUi.actionStrip(
@@ -88,6 +107,9 @@ public class DonorMarketplaceFrame extends JFrame {
                 () -> withdrawDeal(offers)));
         thread.addActionListener(event -> MarketplaceUi.run(this, ROLE, this::showThread));
         refreshButton.addActionListener(event -> MarketplaceUi.run(this, ROLE, this::refresh));
+        showClosed.addActionListener(event -> MarketplaceUi.run(this, ROLE, this::refreshOffers));
+        offers.getSelectionModel().addListSelectionListener(event -> updateOfferActions());
+        updateOfferActions();
         return panel;
     }
 
@@ -96,8 +118,8 @@ public class DonorMarketplaceFrame extends JFrame {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.add(MarketplaceUi.tablePanel(payments, "No offline payments need confirmation."),
                 BorderLayout.CENTER);
-        JButton confirm = MarketplaceUi.button("CONFIRM OFFLINE PAYMENT", "primary");
-        JButton withdraw = MarketplaceUi.button("WITHDRAW DEAL", "danger");
+        JButton confirm = confirmPayment;
+        JButton withdraw = withdrawPayment;
         JButton thread = MarketplaceUi.button("MESSAGE THREAD", null);
         JButton refreshButton = MarketplaceUi.button("REFRESH", null);
         panel.add(MarketplaceUi.actionStrip(confirm, withdraw, thread, refreshButton),
@@ -107,6 +129,8 @@ public class DonorMarketplaceFrame extends JFrame {
                 () -> withdrawDeal(payments)));
         thread.addActionListener(event -> MarketplaceUi.run(this, ROLE, this::showPaymentThread));
         refreshButton.addActionListener(event -> MarketplaceUi.run(this, ROLE, this::refresh));
+        payments.getSelectionModel().addListSelectionListener(event -> updatePaymentActions());
+        updatePaymentActions();
         return panel;
     }
 
@@ -268,16 +292,25 @@ public class DonorMarketplaceFrame extends JFrame {
                     listing.quantity(), listing.pricePerKg(), listing.status(), listing.openDeals(),
                     MarketplaceUi.expiry(listing.expiry())});
         }
-        fillDeals(offersModel, "WAITING_DONOR");
+        refreshOffers();
         fillDeals(paymentModel, "PAYMENT_PENDING");
         fillDeals(salesModel, "PAID");
         List<MarketplaceService.Deal> paid = deals.stream()
                 .filter(deal -> "PAID".equals(deal.status())).toList();
         proceeds.setText(MarketplaceService.money(MarketplaceService.totalDonorEarnings(paid)));
         saleCount.setText(Integer.toString(paid.size()));
+        updatePaymentActions();
+        updateListingActions();
     }
 
-    /** Replaces a bargain table with this donor's rows matching one status. */
+    private void refreshOffers() {
+        fillDeals(offersModel, deal -> !"PAID".equals(deal.status())
+                && !"PAYMENT_PENDING".equals(deal.status())
+                && (showClosed.isSelected() || !isClosed(deal.status())));
+        updateOfferActions();
+    }
+
+    /** Replaces a bargain table with this donor's rows matching a status. */
     private void fillDeals(DefaultTableModel model, String status) {
         model.setRowCount(0);
         for (MarketplaceService.Deal deal : deals) {
@@ -285,6 +318,92 @@ public class DonorMarketplaceFrame extends JFrame {
                 model.addRow(dealRow(deal));
             }
         }
+    }
+
+    private void fillDeals(DefaultTableModel model,
+                           java.util.function.Predicate<MarketplaceService.Deal> filter) {
+        model.setRowCount(0);
+        for (MarketplaceService.Deal deal : deals) {
+            if (filter.test(deal)) {
+                model.addRow(dealRow(deal));
+            }
+        }
+    }
+
+    private void updateOfferActions() {
+        MarketplaceService.Deal deal = selectedDealOrNull(offers);
+        String status = deal == null ? "" : deal.status();
+        boolean donorTurn = "WAITING_DONOR".equals(status);
+        acceptOffer.setEnabled(donorTurn);
+        counterOffer.setEnabled(donorTurn);
+        declineOffer.setEnabled(donorTurn);
+        withdrawOffer.setEnabled(isActive(status));
+    }
+
+    private void updateListingActions() {
+        if (listings.getSelectedRow() < 0) {
+            withdrawListing.setEnabled(false);
+            return;
+        }
+        int id = ((Number) listings.getValueAt(listings.getSelectedRow(), 0)).intValue();
+        MarketplaceService.DonorListing listing = myListings.stream()
+                .filter(item -> item.id() == id).findFirst().orElse(null);
+        withdrawListing.setEnabled(listing != null && "AVAILABLE".equals(listing.status())
+                && listing.openDeals() == 0);
+    }
+
+    private void updatePaymentActions() {
+        MarketplaceService.Deal deal = selectedDealOrNull(payments);
+        String status = deal == null ? "" : deal.status();
+        confirmPayment.setEnabled("PAYMENT_PENDING".equals(status));
+        withdrawPayment.setEnabled("PAYMENT_PENDING".equals(status));
+    }
+
+    private MarketplaceService.Deal selectedDealOrNull(JTable table) {
+        if (table.getSelectedRow() < 0) {
+            return null;
+        }
+        int id = ((Number) table.getValueAt(table.getSelectedRow(), 0)).intValue();
+        return deals.stream().filter(deal -> deal.id() == id).findFirst().orElse(null);
+    }
+
+    private void openDeal(int tab, int dealId) {
+        if (dealId <= 0) {
+            return;
+        }
+        int selectedTab = Math.max(1, Math.min(tab, 3));
+        tabs.setSelectedIndex(selectedTab);
+        JTable table = selectedTab == 2 ? payments : selectedTab == 3 ? sales : offers;
+        DefaultTableModel model = (DefaultTableModel) table.getModel();
+        if (selectDealRow(table, model, dealId)) {
+            return;
+        }
+        showClosed.setSelected(true);
+        refreshOffers();
+        if (table == offers) {
+            selectDealRow(table, model, dealId);
+        }
+    }
+
+    private static boolean selectDealRow(JTable table, DefaultTableModel model, int dealId) {
+        for (int row = 0; row < model.getRowCount(); row++) {
+            if (((Number) model.getValueAt(row, 0)).intValue() == dealId) {
+                table.setRowSelectionInterval(row, row);
+                table.scrollRectToVisible(table.getCellRect(row, 0, true));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isClosed(String status) {
+        return "REJECTED".equals(status) || "CANCELLED".equals(status)
+                || "EXPIRED".equals(status);
+    }
+
+    private static boolean isActive(String status) {
+        return "WAITING_DONOR".equals(status) || "WAITING_NGO".equals(status)
+                || "ACCEPTED".equals(status) || "PAYMENT_PENDING".equals(status);
     }
 
     /** Finds the selected listing and enforces row selection. */
@@ -309,8 +428,9 @@ public class DonorMarketplaceFrame extends JFrame {
 
     /** Creates a compact row for a deal table. */
     private static Object[] dealRow(MarketplaceService.Deal deal) {
-        return new Object[]{deal.id(), deal.foodName(), deal.quantity(), deal.pricePerKg(),
-                deal.total(), deal.ngoName(), deal.status()};
+        return new Object[]{deal.id(), deal.foodName(), deal.quantity(), deal.askingPrice(),
+                deal.pricePerKg(), deal.total(), deal.ngoName(),
+                MarketplaceUi.statusText(deal.status(), ROLE)};
     }
 
     /** Returns the columns included in donor CSV exports. */
@@ -331,6 +451,7 @@ public class DonorMarketplaceFrame extends JFrame {
 
     /** Creates a read-only model for a donor deal tab. */
     private static DefaultTableModel dealModel() {
-        return MarketplaceUi.model("ID", "Food", "KG", "Price/KG", "Total", "NGO", "Status");
+        return MarketplaceUi.model("ID", "Food", "KG", "Asking/KG", "Offer/KG",
+                "Total", "Other party", "Status");
     }
 }
