@@ -150,13 +150,21 @@ public class UiSmokeTest {
                     NgoAvailableFoodFrame ngoFood = new NgoAvailableFoodFrame();
                     check(hasExactText(ngoFood, "BARGAIN IN MARKETPLACE"),
                             "NGO food screen provides a direct path to bargaining");
+                    check(hasTableColumn(ngoFood, "Type")
+                                    && hasExactText(ngoFood, "Type")
+                                    && hasExactText(ngoFood, "BUY SELECTED FOOD"),
+                            "NGO available-food screen shows animal-food listings");
                     JFrame ngoMarketplace = marketplaceFrame("NgoMarketplaceFrame");
                     checkTabs(ngoMarketplace, "Browse Listings", "My Bargains",
                             "Checkout", "My Purchases");
                     check(hasExactText(ngoMarketplace, "MAKE OFFER")
+                                    && hasExactText(ngoMarketplace, "BUY NOW")
                                     && hasExactText(ngoMarketplace, "CANCEL DEAL")
                                     && hasExactText(ngoMarketplace, "PAY OFFLINE")
-                                    && hasExactText(ngoMarketplace, "EXPORT PURCHASES CSV"),
+                                    && hasExactText(ngoMarketplace, "EXPORT PURCHASES CSV")
+                                    && hasExactText(ngoMarketplace, "Show closed")
+                                    && hasTableColumn(ngoMarketplace, "Asking/KG")
+                                    && hasTableColumn(ngoMarketplace, "Offer/KG"),
                             "NGO marketplace exposes offer, cancellation, checkout, and purchase actions");
                     checkNoText(ngoMarketplace, "CONFIRM OFFLINE PAYMENT",
                             "EXPORT PROCEEDS CSV", "Admin Earnings");
@@ -201,7 +209,10 @@ public class UiSmokeTest {
                                     && hasExactText(donorMarketplace, "WITHDRAW LISTING")
                                     && hasExactText(donorMarketplace, "WITHDRAW DEAL")
                                     && hasExactText(donorMarketplace, "CONFIRM OFFLINE PAYMENT")
-                                    && hasExactText(donorMarketplace, "EXPORT PROCEEDS CSV"),
+                                    && hasExactText(donorMarketplace, "EXPORT PROCEEDS CSV")
+                                    && hasExactText(donorMarketplace, "Show closed")
+                                    && hasTableColumn(donorMarketplace, "Asking/KG")
+                                    && hasTableColumn(donorMarketplace, "Offer/KG"),
                             "donor marketplace exposes listing, payment, and proceeds actions");
                     checkNoText(donorMarketplace, "MAKE OFFER", "PAY NOW",
                             "BROWSE LISTINGS", "EXPORT PURCHASES CSV");

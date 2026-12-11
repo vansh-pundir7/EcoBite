@@ -59,6 +59,8 @@ final class AvailableFoodPanel extends JPanel {
 
         JTable table = new JTable(model);
         table.setFillsViewportHeight(true);
+        table.setPreferredScrollableViewportSize(
+                new Dimension(620, table.getRowHeight() * 5));
         table.setRowSorter(sorter);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         table.getColumnModel().getColumn(0).setPreferredWidth(90);

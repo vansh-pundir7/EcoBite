@@ -9,13 +9,15 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
-/** Searches available human food and submits NGO requests. */
+/** Searches available human and animal food and submits eligible NGO requests. */
 public class NgoAvailableFoodFrame extends JFrame {
     private final DefaultTableModel model = new DefaultTableModel(
-            new String[]{"ID", "Food", "Qty (KG)", "Time Left"}, 0) {
+            new String[]{"Type", "ID", "Food", "Qty (KG)", "Time Left"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -24,7 +26,12 @@ public class NgoAvailableFoodFrame extends JFrame {
     private final JTable table = new JTable(model);
     private final TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
     private final JTextField search = new JTextField(18);
+    private final JComboBox<String> typeFilter = new JComboBox<>(
+            new String[]{"ALL", "HUMAN", "ANIMAL"});
+    private final RoundedButton request = new RoundedButton("REQUEST SELECTED FOOD");
+    private final RoundedButton buy = new RoundedButton("BUY SELECTED FOOD");
     private final List<Timestamp> expiries = new ArrayList<>();
+    private final Map<Integer, MarketplaceService.Listing> purchasable = new HashMap<>();
     private final Timer countdown;
 
     /** Creates the NGO food list and its countdown. */
@@ -36,27 +43,36 @@ public class NgoAvailableFoodFrame extends JFrame {
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
-        add(LegacyUiStyle.createHeader("Available Human Food"), BorderLayout.NORTH);
-        JPanel searchBar = new JPanel(new BorderLayout(8, 0));
+        add(LegacyUiStyle.createHeader("Available Food"), BorderLayout.NORTH);
+        JPanel searchBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 5));
         searchBar.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
-        searchBar.add(new JLabel("Search"), BorderLayout.WEST);
-        searchBar.add(search, BorderLayout.CENTER);
+        searchBar.add(new JLabel("Type"));
+        searchBar.add(typeFilter);
+        searchBar.add(new JLabel("Search"));
+        searchBar.add(search);
         JPanel center = new JPanel(new BorderLayout());
         center.add(searchBar, BorderLayout.NORTH);
         table.setRowSorter(sorter);
         center.add(new JScrollPane(table), BorderLayout.CENTER);
         add(LegacyUiStyle.fadeIn(center), BorderLayout.CENTER);
-        RoundedButton request = new RoundedButton("REQUEST SELECTED FOOD");
         LegacyUiStyle.setButtonStyle(request, "primary");
+        request.setEnabled(false);
+        request.setToolTipText("Human food only. Animal food is assigned by an administrator.");
+        buy.setEnabled(false);
+        buy.setToolTipText("Buy listed human or animal food at its asking price.");
         RoundedButton marketplace = new RoundedButton("BARGAIN IN MARKETPLACE");
         marketplace.setToolTipText("Browse priced and free donor listings and make an offer.");
         RoundedButton refresh = new RoundedButton("REFRESH");
         JPanel bottom = new JPanel();
         bottom.add(request);
+        bottom.add(buy);
         bottom.add(marketplace);
         bottom.add(refresh);
         add(bottom, BorderLayout.SOUTH);
         request.addActionListener(event -> requestSelected());
+        buy.addActionListener(event -> MarketplaceUi.run(this, "NGO", this::buySelected));
+        table.getSelectionModel().addListSelectionListener(event -> updateSelectionActions());
+        typeFilter.addActionListener(event -> filter());
         marketplace.addActionListener(event -> {
             Access.requireNgo();
             new NgoMarketplaceFrame().setVisible(true);
@@ -96,10 +112,17 @@ public class NgoAvailableFoodFrame extends JFrame {
         model.setRowCount(0);
         expiries.clear();
         try {
-            for (FoodService.AvailableListing listing : FoodService.availableHumanFoodForRequest()) {
+            List<FoodService.AvailableListing> listings = new ArrayList<>(
+                    FoodService.availableHumanFoodForRequest());
+            listings.addAll(FoodService.availableAnimalFood());
+            purchasable.clear();
+            for (MarketplaceService.Listing listing : MarketplaceService.availableListings()) {
+                purchasable.put(listing.id(), listing);
+            }
+            for (FoodService.AvailableListing listing : listings) {
                 Timestamp expiry = listing.expiry();
                 expiries.add(expiry);
-                model.addRow(new Object[]{listing.id(), listing.name(),
+                model.addRow(new Object[]{listing.type(), listing.id(), listing.name(),
                         listing.quantity(), FoodListFrame.formatTimeLeft(
                         expiry, System.currentTimeMillis())});
             }
@@ -114,8 +137,52 @@ public class NgoAvailableFoodFrame extends JFrame {
     /** Filters the visible food by its name. */
     private void filter() {
         String value = search.getText().trim();
-        sorter.setRowFilter(value.isEmpty() ? null
-                : RowFilter.regexFilter("(?i)" + Pattern.quote(value), 1));
+        List<RowFilter<Object, Object>> filters = new ArrayList<>();
+        String type = (String) typeFilter.getSelectedItem();
+        if (type != null && !"ALL".equals(type)) {
+            filters.add(RowFilter.regexFilter("^" + type + "$", 0));
+        }
+        if (!value.isEmpty()) {
+            filters.add(RowFilter.regexFilter("(?i)" + Pattern.quote(value), 2));
+        }
+        sorter.setRowFilter(filters.isEmpty() ? null : RowFilter.andFilter(filters));
+        updateSelectionActions();
+    }
+
+    private void updateSelectionActions() {
+        int selected = table.getSelectedRow();
+        if (selected < 0) {
+            request.setEnabled(false);
+            buy.setEnabled(false);
+            buy.setToolTipText("Buy listed human or animal food at its asking price.");
+            return;
+        }
+        int row = table.convertRowIndexToModel(selected);
+        request.setEnabled("HUMAN".equals(model.getValueAt(row, 0)));
+        int foodId = ((Number) model.getValueAt(row, 1)).intValue();
+        buy.setEnabled(purchasable.containsKey(foodId));
+        buy.setToolTipText(buy.isEnabled()
+                ? "Buy this " + model.getValueAt(row, 0) + " listing at its asking price."
+                : "This food is not currently listed for marketplace purchase.");
+    }
+
+    private void buySelected() throws Exception {
+        Access.requireNgo();
+        int selected = table.getSelectedRow();
+        if (selected < 0) {
+            throw new IllegalArgumentException("Select food first.");
+        }
+        int row = table.convertRowIndexToModel(selected);
+        int foodId = ((Number) model.getValueAt(row, 1)).intValue();
+        MarketplaceService.Listing listing = purchasable.get(foodId);
+        if (listing == null) {
+            throw new IllegalStateException("This food is not currently listed for marketplace purchase.");
+        }
+        Integer dealId = MarketplaceUi.buyNow(this, listing);
+        if (dealId != null) {
+            loadFood();
+            new NgoMarketplaceFrame(2, dealId).setVisible(true);
+        }
     }
 
     /** Updates food countdowns without another database query. */
@@ -127,7 +194,7 @@ public class NgoAvailableFoodFrame extends JFrame {
         Access.requireNgo();
         long now = System.currentTimeMillis();
         for (int row = 0; row < expiries.size(); row++) {
-            model.setValueAt(FoodListFrame.formatTimeLeft(expiries.get(row), now), row, 3);
+            model.setValueAt(FoodListFrame.formatTimeLeft(expiries.get(row), now), row, 4);
         }
     }
 
@@ -140,7 +207,13 @@ public class NgoAvailableFoodFrame extends JFrame {
                     "No Food Selected", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int foodId = (int) model.getValueAt(table.convertRowIndexToModel(selected), 0);
+        int modelRow = table.convertRowIndexToModel(selected);
+        if (!"HUMAN".equals(model.getValueAt(modelRow, 0))) {
+            JOptionPane.showMessageDialog(this, "Animal food is assigned by an administrator.",
+                    "Request Not Available", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int foodId = ((Number) model.getValueAt(modelRow, 1)).intValue();
         JTextField name = new JTextField(18);
         JTextField organization = new JTextField(18);
         JTextField phone = new JTextField(18);
